@@ -1327,7 +1327,7 @@ function getNormalizedPRD(proj) {
     userFlow: typeof ov.userFlow === 'string' ? ov.userFlow : userFlowContent,
     architecture: typeof ov.architecture === 'string' ? ov.architecture : archContent,
     database: typeof ov.database === 'string' ? ov.database : dbContent,
-    techStack: typeof ov.techStack === 'string' ? ov.techStack : techStackContent,
+    techStack: typeof ov.techStack === 'string' ? ov.techStack : techContent,
     customSections: Array.isArray(proj.customSections) ? proj.customSections : []
   };
 }
