@@ -894,12 +894,54 @@ function renderNavbar() {
         </div>
 
         <div style="display:flex; align-items:center; gap:8px;">
-          <button class="btn btn-outline btn-sm" onclick="window.__app.downloadWord()" title="Unduh Dokumen Word (.doc)">
-            Unduh Word (.doc)
-          </button>
-          <button class="btn btn-outline btn-sm" onclick="window.__app.printOrExportPDF()" title="Cetak atau Simpan PDF">
-            Cetak / PDF
-          </button>
+          <details class="export-dropdown">
+            <summary class="btn btn-outline btn-sm" title="Unduh / Ekspor Dokumen">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span>Unduh / Export</span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </summary>
+            <div class="export-menu">
+              <button class="export-menu-item" onclick="window.__app.downloadMarkdown(); this.closest('details').removeAttribute('open')">
+                <span>Markdown</span>
+                <span class="export-menu-ext">.md</span>
+              </button>
+              <button class="export-menu-item" onclick="window.__app.downloadWord(); this.closest('details').removeAttribute('open')">
+                <span>Word Document</span>
+                <span class="export-menu-ext">.doc</span>
+              </button>
+              <button class="export-menu-item" onclick="window.__app.printOrExportPDF(); this.closest('details').removeAttribute('open')">
+                <span>Cetak / Simpan PDF</span>
+                <span class="export-menu-ext">.pdf</span>
+              </button>
+              <button class="export-menu-item" onclick="window.__app.downloadHTML(); this.closest('details').removeAttribute('open')">
+                <span>HTML Standalone</span>
+                <span class="export-menu-ext">.html</span>
+              </button>
+              <button class="export-menu-item" onclick="window.__app.downloadText(); this.closest('details').removeAttribute('open')">
+                <span>Plain Text</span>
+                <span class="export-menu-ext">.txt</span>
+              </button>
+              <button class="export-menu-item" onclick="window.__app.exportProjectJSON(); this.closest('details').removeAttribute('open')">
+                <span>Data Proyek</span>
+                <span class="export-menu-ext">.json</span>
+              </button>
+              <div class="export-menu-divider"></div>
+              <button class="export-menu-item" onclick="window.__app.copyMarkdown(); this.closest('details').removeAttribute('open')">
+                <span>Salin Markdown</span>
+                <span class="export-menu-ext">Copy</span>
+              </button>
+              <button class="export-menu-item" onclick="window.__app.copyAIPrompt(); this.closest('details').removeAttribute('open')">
+                <span>Salin Prompt AI</span>
+                <span class="export-menu-ext">AI</span>
+              </button>
+            </div>
+          </details>
           <button class="btn-blue-task" onclick="window.__app.setTab('map')" title="Bikin Task / Buka Peta Fitur">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="3" width="7" height="7"></rect>
@@ -1344,20 +1386,26 @@ function renderWorkspace() {
           <h1 class="workspace-title">${esc(title)}</h1>
         </div>
         <div class="workspace-actions">
-          <button class="btn btn-primary btn-sm" onclick="window.__app.downloadWord()">
-            Unduh Word (.doc)
+          <button class="btn btn-primary btn-sm" onclick="window.__app.downloadMarkdown()">
+            Unduh .md
+          </button>
+          <button class="btn btn-outline btn-sm" onclick="window.__app.downloadWord()">
+            Unduh .doc
           </button>
           <button class="btn btn-outline btn-sm" onclick="window.__app.printOrExportPDF()">
             Cetak / PDF
           </button>
-          <button class="btn btn-outline btn-sm" onclick="window.__app.copyMarkdown()">
-            Salin Markdown
+          <button class="btn btn-outline btn-sm" onclick="window.__app.downloadHTML()">
+            Unduh .html
           </button>
-          <button class="btn btn-outline btn-sm" onclick="window.__app.downloadMarkdown()">
-            Unduh .md
+          <button class="btn btn-outline btn-sm" onclick="window.__app.downloadText()">
+            Unduh .txt
           </button>
           <button class="btn btn-outline btn-sm" onclick="window.__app.exportProjectJSON()">
-            Export JSON
+            Export .json
+          </button>
+          <button class="btn btn-outline btn-sm" onclick="window.__app.copyMarkdown()">
+            Salin Markdown
           </button>
           <button class="btn btn-outline btn-sm" onclick="window.__app.copyAIPrompt()">
             Salin Prompt AI
@@ -2254,12 +2302,27 @@ function renderModal() {
   return '';
 }
 
+function triggerBlobDownload(content, mimeType, filename, toastMessage) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  if (toastMessage) showToast(toastMessage);
+}
+
 function renderFooter() {
   return `
     <footer class="footer">
       <span>PlanForge Studio · Platform Perencanaan Produk & Task Monitoring untuk AI Coding</span>
       <span>•</span>
       <strong>100% Data Tersimpan Aman di Browser Anda</strong>
+      <span>•</span>
+      <span>Kredit oleh <strong class="footer-credit">hawaryaditya_</strong></span>
     </footer>
   `;
 }
@@ -2869,17 +2932,48 @@ window.__app = {
   downloadMarkdown() {
     const proj = getActiveProject();
     const title = (proj.answers.idea || proj.ideaInput || proj.name || 'prd-produk').replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase();
-    const md = getFullMarkdown();
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${title}.md`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    showToast('File Markdown berhasil diunduh!');
+    triggerBlobDownload(getFullMarkdown(), 'text/markdown;charset=utf-8', `${title}.md`, 'File Markdown (.md) berhasil diunduh!');
+  },
+
+  downloadText() {
+    const proj = getActiveProject();
+    const title = (proj.answers.idea || proj.ideaInput || proj.name || 'prd-produk').replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase();
+    const plain = getFullMarkdown()
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/\*\*(.*?)\*\*/g, '$1')
+      .replace(/`{1,3}([^`]*)`{1,3}/g, '$1');
+    triggerBlobDownload(plain, 'text/plain;charset=utf-8', `${title}.txt`, 'File Plain Text (.txt) berhasil diunduh!');
+  },
+
+  downloadHTML() {
+    const proj = getActiveProject();
+    const title = (proj.answers.idea || proj.ideaInput || proj.name || 'prd-produk').replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase();
+    const prdHtml = markdownToHtml(getFullMarkdown());
+    const htmlDoc = `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${esc(proj.name || 'Dokumen PRD')}</title>
+  <style>
+    body { font-family: 'Inter', 'Segoe UI', sans-serif; max-width: 880px; margin: 40px auto; padding: 0 24px; line-height: 1.7; color: #0f172a; background: #ffffff; }
+    h1 { font-size: 2rem; border-bottom: 2px solid #6366f1; padding-bottom: 8px; }
+    h2 { font-size: 1.4rem; margin-top: 2rem; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; }
+    h3 { font-size: 1.15rem; margin-top: 1.5rem; color: #334155; }
+    code { font-family: Consolas, monospace; background: #f1f5f9; padding: 2px 6px; border-radius: 4px; font-size: 0.9em; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 16px; border-radius: 10px; overflow-x: auto; }
+    pre code { background: transparent; color: inherit; padding: 0; }
+    table { border-collapse: collapse; width: 100%; margin: 16px 0; }
+    th, td { border: 1px solid #cbd5e1; padding: 10px 14px; text-align: left; }
+    th { background: #f8fafc; }
+    blockquote { border-left: 4px solid #6366f1; margin: 16px 0; padding: 4px 16px; color: #475569; background: #f8fafc; }
+  </style>
+</head>
+<body>
+${prdHtml}
+</body>
+</html>`;
+    triggerBlobDownload(htmlDoc, 'text/html;charset=utf-8', `${title}.html`, 'File HTML (.html) berhasil diunduh!');
   },
 
   downloadWord() {
@@ -2911,16 +3005,7 @@ window.__app = {
       </body>
       </html>
     `;
-    const blob = new Blob(['\ufeff' + wordContent], { type: 'application/msword' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${title}.doc`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    showToast('File Word (.doc) berhasil diunduh!');
+    triggerBlobDownload('\ufeff' + wordContent, 'application/msword', `${title}.doc`, 'File Word (.doc) berhasil diunduh!');
   },
 
   printOrExportPDF() {
