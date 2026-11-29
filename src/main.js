@@ -666,6 +666,12 @@ function getFullMarkdown() {
     }
   }
 
+  if (Array.isArray(proj.customSections) && proj.customSections.length > 0) {
+    for (const cs of proj.customSections) {
+      md += `## ${cs.title}\n\n${cs.content}\n\n---\n\n`;
+    }
+  }
+
   md += `## 8. Daftar Task Implementasi (Task List untuk AI Agent)\n\n`;
   const grouped = groupTasks(proj.tasks);
   for (const [phase, items] of Object.entries(grouped)) {
@@ -1313,14 +1319,16 @@ function getNormalizedPRD(proj) {
     techContent = `**Teknologi Utama:**\n- Framework: ${proj.answers?.tech || 'Modern Web Stack (Next.js / Node.js)'}\n- Styling: Tailwind CSS / High-contrast Modern UI\n- Database: PostgreSQL / Supabase / SQLite\n- Container & Deployment: Docker & Vercel / Railway`;
   }
 
+  const ov = proj.prdOverrides || {};
   return {
-    overview: overviewContent,
-    requirements: reqContent,
+    overview: typeof ov.overview === 'string' ? ov.overview : overviewContent,
+    requirements: typeof ov.requirements === 'string' ? ov.requirements : reqContent,
     phases,
-    userFlow: userFlowContent,
-    architecture: archContent,
-    database: dbContent,
-    techStack: techContent
+    userFlow: typeof ov.userFlow === 'string' ? ov.userFlow : userFlowContent,
+    architecture: typeof ov.architecture === 'string' ? ov.architecture : archContent,
+    database: typeof ov.database === 'string' ? ov.database : dbContent,
+    techStack: typeof ov.techStack === 'string' ? ov.techStack : techStackContent,
+    customSections: Array.isArray(proj.customSections) ? proj.customSections : []
   };
 }
 
@@ -1440,6 +1448,43 @@ function renderWorkspace() {
   `;
 }
 
+function renderEditablePrdSection(domId, headingText, editKey, markdownText, isCustom = false) {
+  const isEditing = state.editingPrdKey === editKey;
+  return `
+    <section class="prd-doc-section" id="${domId}">
+      <div class="prd-doc-heading-row">
+        <h2 class="prd-doc-heading" style="margin-bottom:0;">${esc(headingText)}</h2>
+        <div class="prd-doc-heading-actions">
+          ${!isEditing ? `
+            <button class="btn-prd-edit" onclick="window.__app.startEditPrdSection('${esc(editKey)}')" title="Ubah atau tambah informasi pada bagian ini">
+              ✏️ Ubah
+            </button>
+          ` : ''}
+          ${isCustom && !isEditing ? `
+            <button class="btn-prd-delete" onclick="window.__app.deleteCustomPrdSection('${esc(editKey)}')" title="Hapus bagian ini">
+              Hapus
+            </button>
+          ` : ''}
+        </div>
+      </div>
+      ${isEditing ? `
+        <div class="prd-inline-editor">
+          <textarea id="prdEditTextarea" class="prd-edit-textarea" rows="10">${esc(markdownText)}</textarea>
+          <div class="prd-edit-actions">
+            <span class="prd-edit-hint">Mendukung format Markdown (**tebal**, - daftar, \`kode\`)</span>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-secondary btn-sm" onclick="window.__app.cancelEditPrdSection()">Batal</button>
+              <button class="btn btn-primary btn-sm" onclick="window.__app.savePrdSection('${esc(editKey)}', ${isCustom})">Simpan Perubahan</button>
+            </div>
+          </div>
+        </div>
+      ` : `
+        <div class="prd-doc-body">${renderMarkdownContent(markdownText)}</div>
+      `}
+    </section>
+  `;
+}
+
 function renderPRDTab(proj) {
   const norm = getNormalizedPRD(proj);
 
@@ -1517,23 +1562,22 @@ function renderPRDTab(proj) {
           <a href="#prd-sec-7" class="prd-toc-item" data-target="prd-sec-7" onclick="window.__app.scrollToPRD('prd-sec-7', event)">
             <span>7. Tech Stack</span>
           </a>
+          ${norm.customSections.map((cs, i) => `
+            <a href="#prd-custom-${esc(cs.id)}" class="prd-toc-item" data-target="prd-custom-${esc(cs.id)}" onclick="window.__app.scrollToPRD('prd-custom-${esc(cs.id)}', event)">
+              <span>${8 + i}. ${esc(cs.title)}</span>
+            </a>
+          `).join('')}
+          <button class="btn-add-prd-section" onclick="window.__app.openAddPrdSection()">
+            + Tambah Bagian PRD
+          </button>
         </nav>
       </aside>
 
       <!-- 3. Reader Pane -->
       <main class="prd-reader-pane" id="prdReaderPane">
         <div class="prd-reader-inner">
-          <!-- Section 1 -->
-          <section class="prd-doc-section" id="prd-sec-1">
-            <h2 class="prd-doc-heading">1. Overview</h2>
-            <div class="prd-doc-body">${renderMarkdownContent(norm.overview)}</div>
-          </section>
-
-          <!-- Section 2 -->
-          <section class="prd-doc-section" id="prd-sec-2">
-            <h2 class="prd-doc-heading">2. Requirements</h2>
-            <div class="prd-doc-body">${renderMarkdownContent(norm.requirements)}</div>
-          </section>
+          ${renderEditablePrdSection('prd-sec-1', '1. Overview', 'overview', norm.overview)}
+          ${renderEditablePrdSection('prd-sec-2', '2. Requirements', 'requirements', norm.requirements)}
 
           <!-- Section 3 -->
           <section class="prd-doc-section" id="prd-sec-3">
@@ -1561,29 +1605,20 @@ function renderPRDTab(proj) {
             </div>
           </section>
 
-          <!-- Section 4 -->
-          <section class="prd-doc-section" id="prd-sec-4">
-            <h2 class="prd-doc-heading">4. User Flow</h2>
-            <div class="prd-doc-body">${renderMarkdownContent(norm.userFlow)}</div>
-          </section>
+          ${renderEditablePrdSection('prd-sec-4', '4. User Flow', 'userFlow', norm.userFlow)}
+          ${renderEditablePrdSection('prd-sec-5', '5. Architecture', 'architecture', norm.architecture)}
+          ${renderEditablePrdSection('prd-sec-6', '6. Database Schema', 'database', norm.database)}
+          ${renderEditablePrdSection('prd-sec-7', '7. Tech Stack', 'techStack', norm.techStack)}
 
-          <!-- Section 5 -->
-          <section class="prd-doc-section" id="prd-sec-5">
-            <h2 class="prd-doc-heading">5. Architecture</h2>
-            <div class="prd-doc-body">${renderMarkdownContent(norm.architecture)}</div>
-          </section>
+          ${norm.customSections.map((cs, i) =>
+            renderEditablePrdSection(`prd-custom-${cs.id}`, `${8 + i}. ${cs.title}`, cs.id, cs.content, true)
+          ).join('')}
 
-          <!-- Section 6 -->
-          <section class="prd-doc-section" id="prd-sec-6">
-            <h2 class="prd-doc-heading">6. Database Schema</h2>
-            <div class="prd-doc-body">${renderMarkdownContent(norm.database)}</div>
-          </section>
-
-          <!-- Section 7 -->
-          <section class="prd-doc-section" id="prd-sec-7">
-            <h2 class="prd-doc-heading">7. Tech Stack</h2>
-            <div class="prd-doc-body">${renderMarkdownContent(norm.techStack)}</div>
-          </section>
+          <div class="prd-add-section-footer">
+            <button class="btn btn-outline" onclick="window.__app.openAddPrdSection()">
+              + Tambah Informasi / Bagian PRD Baru
+            </button>
+          </div>
         </div>
       </main>
     </div>
@@ -2215,6 +2250,44 @@ function renderModal() {
           <div class="modal-footer">
             <button class="btn btn-secondary btn-sm" onclick="window.__app.closeModal()">Batal</button>
             <button class="btn btn-primary btn-sm" onclick="window.__app.submitRenamePhase()">Simpan Perubahan</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (state.modal && state.modal.type === 'addPrdSection') {
+    return `
+      <div class="modal-overlay" onclick="window.__app.closeModal()">
+        <div class="modal-card" style="max-width: 560px;" onclick="event.stopPropagation()">
+          <div class="modal-header">
+            <h3>Tambah Informasi / Bagian PRD</h3>
+            <button class="modal-close" onclick="window.__app.closeModal()">x</button>
+          </div>
+          <div class="modal-body">
+            <div class="form-group">
+              <label class="form-label" for="newPrdSectionTitle">Judul Bagian:</label>
+              <input
+                id="newPrdSectionTitle"
+                type="text"
+                class="form-input"
+                placeholder="Contoh: Aturan Bisnis, Integrasi Pembayaran, atau Catatan Khusus"
+                autofocus
+              />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="newPrdSectionContent">Isi / Detail Informasi (Markdown):</label>
+              <textarea
+                id="newPrdSectionContent"
+                class="form-textarea"
+                rows="7"
+                placeholder="- Poin informasi 1&#10;- Poin informasi 2&#10;&#10;Tambahkan detail spesifikasi sesuai kebutuhan proyek..."
+              ></textarea>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-secondary btn-sm" onclick="window.__app.closeModal()">Batal</button>
+            <button class="btn btn-primary btn-sm" onclick="window.__app.submitAddPrdSection()">Tambahkan ke PRD</button>
           </div>
         </div>
       </div>
@@ -2879,6 +2952,94 @@ window.__app = {
     saveState();
     render();
     showToast(`Nama fitur diubah ke "${newName}".`);
+  },
+
+  startEditPrdSection(key) {
+    state.editingPrdKey = key;
+    render();
+    const ta = document.getElementById('prdEditTextarea');
+    if (ta) ta.focus();
+  },
+
+  cancelEditPrdSection() {
+    state.editingPrdKey = null;
+    render();
+  },
+
+  savePrdSection(key, isCustom) {
+    const ta = document.getElementById('prdEditTextarea');
+    if (!ta) return;
+    const newContent = ta.value;
+    const proj = getActiveProject();
+
+    if (isCustom) {
+      proj.customSections = proj.customSections || [];
+      const item = proj.customSections.find(cs => cs.id === key);
+      if (item) {
+        item.content = newContent;
+      }
+    } else {
+      proj.prdOverrides = proj.prdOverrides || {};
+      proj.prdOverrides[key] = newContent;
+      const slotMap = {
+        overview: { label: '1. Overview', patterns: ['1. Overview', 'Overview', 'Ringkasan Eksekutif'] },
+        requirements: { label: '2. Requirements', patterns: ['2. Requirements', 'Requirements', 'Kebutuhan'] },
+        userFlow: { label: '4. User Flow', patterns: ['User Flow', 'Alur Pengguna'] },
+        architecture: { label: '5. Architecture', patterns: ['Arsitektur', 'Architecture', 'API'] },
+        database: { label: '6. Database Schema', patterns: ['Model Data', 'Skema', 'Database', 'Schema'] },
+        techStack: { label: '7. Tech Stack', patterns: ['Tech Stack', 'Teknologi'] },
+      };
+      if (proj.prd && slotMap[key]) {
+        const matchedKey = Object.keys(proj.prd).find(k =>
+          slotMap[key].patterns.some(p => k.toLowerCase().includes(p.toLowerCase()))
+        );
+        proj.prd[matchedKey || slotMap[key].label] = newContent;
+      }
+    }
+
+    proj.updatedAt = new Date().toISOString();
+    state.editingPrdKey = null;
+    saveState();
+    render();
+    showToast('Bagian PRD berhasil diperbarui!');
+  },
+
+  openAddPrdSection() {
+    state.modal = { type: 'addPrdSection' };
+    render();
+  },
+
+  submitAddPrdSection() {
+    const titleEl = document.getElementById('newPrdSectionTitle');
+    const contentEl = document.getElementById('newPrdSectionContent');
+    const title = titleEl ? titleEl.value.trim() : '';
+    const content = contentEl ? contentEl.value.trim() : '';
+    if (!title || !content) {
+      showToast('Judul dan isi informasi tidak boleh kosong!');
+      return;
+    }
+    const proj = getActiveProject();
+    proj.customSections = proj.customSections || [];
+    proj.customSections.push({
+      id: 'cs_' + Date.now(),
+      title,
+      content,
+    });
+    proj.updatedAt = new Date().toISOString();
+    state.modal = null;
+    saveState();
+    render();
+    showToast(`Bagian "${title}" ditambahkan ke PRD!`);
+  },
+
+  deleteCustomPrdSection(id) {
+    const proj = getActiveProject();
+    if (!Array.isArray(proj.customSections)) return;
+    proj.customSections = proj.customSections.filter(cs => cs.id !== id);
+    proj.updatedAt = new Date().toISOString();
+    saveState();
+    render();
+    showToast('Bagian tambahan dihapus dari PRD.');
   },
 
   promptAddSubTask(phase) {
