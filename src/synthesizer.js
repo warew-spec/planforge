@@ -1,41 +1,25 @@
 // Domain-Aware Context Synthesizer for PlanForge Studio
-// Generates deeply contextual, synchronized PRD and Feature Map Tasks
+// Powered by TF-IDF + Cosine Similarity ML Semantic Engine
+import { classifyIntentML } from './ml-engine.js';
 
 export function detectDomain(text) {
+  const ml = classifyIntentML(text);
+  if (ml.domain !== 'general') {
+    return ml.domain;
+  }
   const t = (text || '').toLowerCase();
-  if (/kasir|pos|point of sale|minimarket|supermarket|toko|warung|kedai|sembako|retail|penjualan barang|belanja/i.test(t)) {
-    return 'retail_pos';
-  }
-  if (/workflow|otomasi|automation|alur kerja|pipeline|task manager|project manager|kanban|trello|jira|notion|diagram alur/i.test(t)) {
-    return 'workflow_automation';
-  }
-  if (/rental|sewa|persewaan|mobil|motor|kendaraan|armada|alat berat/i.test(t)) {
-    return 'rental';
-  }
-  if (/booking|reservasi|futsal|badminton|lapangan|gor|olahraga|salon|barber|spa/i.test(t)) {
-    return 'booking_facility';
-  }
-  if (/laundry|cuci|setrika|kiloan|cucian/i.test(t)) {
-    return 'laundry';
-  }
-  if (/kos|kost|kontrakan|sewa kamar|apartemen|properti|penghuni/i.test(t)) {
-    return 'kos_properti';
-  }
-  if (/restoran|cafe|kafe|rumah makan|makanan|minuman|kuliner|food|menu makanan/i.test(t)) {
-    return 'fnb_resto';
-  }
-  if (/e-commerce|ecommerce|toko online|marketplace|jual beli online|olshop/i.test(t)) {
-    return 'ecommerce';
-  }
-  if (/keuangan|uang|anggaran|budget|pengeluaran|pemasukan|catat uang|finansial|dompet/i.test(t)) {
-    return 'finance';
-  }
-  if (/kursus|belajar|pembelajaran|e-learning|elearning|lms|sekolah|edukasi|pelatihan|materi|kelas online|kuis|ujian|siswa|mahasiswa|guru|dosen|akademik/i.test(t)) {
-    return 'lms_education';
-  }
-  if (/klinik|dokter|pasien|rekam medis|obat|apotek|kesehatan|rumah sakit|puskesmas/i.test(t)) {
-    return 'clinic';
-  }
+  if (/kasir|pos|point of sale|minimarket|supermarket|toko|warung|kedai|sembako|retail|penjualan barang|belanja/i.test(t)) return 'retail_pos';
+  if (/workflow|otomasi|automation|alur kerja|pipeline|task manager|project manager|kanban|trello|jira|notion|diagram alur/i.test(t)) return 'workflow_automation';
+  if (/rental|sewa|persewaan|mobil|motor|kendaraan|armada|alat berat/i.test(t)) return 'rental';
+  if (/booking|reservasi|futsal|badminton|lapangan|gor|olahraga|salon|barber|spa/i.test(t)) return 'booking_facility';
+  if (/laundry|cuci|setrika|kiloan|cucian/i.test(t)) return 'laundry';
+  if (/kos|kost|kontrakan|sewa kamar|apartemen|properti|penghuni/i.test(t)) return 'kos_properti';
+  if (/restoran|cafe|kafe|rumah makan|makanan|minuman|kuliner|food|menu makanan/i.test(t)) return 'fnb_resto';
+  if (/e-commerce|ecommerce|toko online|marketplace|jual beli online|olshop/i.test(t)) return 'ecommerce';
+  if (/keuangan|uang|anggaran|budget|pengeluaran|pemasukan|catat uang|finansial|dompet/i.test(t)) return 'finance';
+  if (/kursus|belajar|pembelajaran|e-learning|elearning|lms|sekolah|edukasi|pelatihan|materi|kelas online|kuis|ujian|siswa|mahasiswa|guru|dosen|akademik/i.test(t)) return 'lms_education';
+  if (/klinik|dokter|pasien|rekam medis|obat|apotek|kesehatan|rumah sakit|puskesmas/i.test(t)) return 'clinic';
+  if (/komunitas|forum|diskusi|artikel|blog|event|donasi|relawan/i.test(t)) return 'community_social';
   return 'general';
 }
 
@@ -43,7 +27,9 @@ export function synthesizeContextualPRDAndTasks(idea, answers = {}, linkSummarie
   const cleanIdea = (idea || answers.idea || 'Aplikasi Web Inovatif').trim();
   const validLinks = Array.isArray(linkSummaries) ? linkSummaries.filter(l => l && l.ok) : [];
   const linkTextForDetection = validLinks.map(l => `${l.title || ''} ${l.description || ''} ${l.headings || ''}`).join(' ');
-  const domain = detectDomain(cleanIdea + ' ' + (answers.features || '') + ' ' + linkTextForDetection);
+  const combinedInput = `${cleanIdea} ${answers.features || ''} ${linkTextForDetection}`;
+  const mlResult = classifyIntentML(combinedInput);
+  const domain = mlResult.domain !== 'general' ? mlResult.domain : detectDomain(combinedInput);
   const tech = answers.tech || 'Next.js 14 (App Router), TypeScript, Tailwind CSS, Supabase / PostgreSQL';
 
   let config;
@@ -474,46 +460,90 @@ export function synthesizeContextualPRDAndTasks(idea, answers = {}, linkSummarie
 - \`POST /api/visits/:id/record\` - Menyimpan hasil pemeriksaan dokter dan e-resep.
 `
     };
-  } else {
-    // General Domain: Dynamically customized to the user's idea
-    const words = cleanIdea.split(/\s+/).filter(w => w.length > 2);
-    const mainSubject = words.slice(0, 3).join(' ') || 'Layanan Utama';
-    const actionSubject = words[0] || 'Aplikasi';
-
+  } else if (domain === 'community_social') {
+    const topicKw = mlResult.topKeywords.slice(0, 3).join(', ') || 'Komunitas';
     config = {
-      title: `${cleanIdea}`,
-      targetUser: answers.audience || `Pengguna yang membutuhkan solusi efisien untuk ${cleanIdea}.`,
-      problem: 'Proses saat ini masih terfragmentasi, memakan banyak waktu manual, rawan kesalahan data, dan kurang transparan.',
+      title: `Platform Komunitas, Diskusi & Konten (${topicKw})`,
+      targetUser: answers.audience || 'Anggota komunitas, kontributor konten, moderator, dan penyelenggara acara.',
+      problem: 'Diskusi dan informasi komunitas tersebar di banyak grup chat sehingga sulit dicari, diarsipkan, dan dikelola secara terstruktur.',
       phases: [
         {
-          name: `Dashboard Utama & Alur Kerja ${mainSubject}`,
+          name: 'Feed Konten, Artikel & Kategori Topik',
           tasks: [
-            { title: `Tampilan Antarmuka & Ringkasan Metrik ${mainSubject}`, desc: `Penyusunan dashboard dengan visualisasi status utama, tombol aksi cepat, dan navigasi modular.` },
-            { title: 'Form Input Data & Validasi Formulir', desc: `Pembuatan form interaktif dengan validasi format field wajib, sanitasi input, dan pesan error ramah.` },
-            { title: 'Manajemen Status & State Lokal', desc: `Penerapan state management reaktif untuk memastikan data selalu sinkron seketika saat diubah pengguna.` }
+            { title: 'Beranda Feed & Filter Kategori Topik', desc: 'Tampilan postingan terbaru dan terpopuler dengan filter topik serta pencarian instan.' },
+            { title: 'Editor Postingan & Unggah Media', desc: 'Form pembuatan artikel/diskusi dengan dukungan Markdown, tag topik, dan lampiran gambar.' }
           ]
         },
         {
-          name: `Logika Pemrosesan & Fungsionalitas Inti`,
+          name: 'Interaksi Diskusi, Komentar & Reaksi',
           tasks: [
-            { title: `Mesin Pemrosesan Logika Bisnis ${actionSubject}`, desc: `Implementasi algoritma pemrosesan data spesifik sesuai kebutuhan operasional ${cleanIdea}.` },
-            { title: 'Filter Dinamis & Pencarian Cepat', desc: 'Pencarian data instan dengan toleransi typo dan filter bertingkat berdasarkan parameter relevan.' },
-            { title: 'Kalkulasi Otomatis & Notifikasi Status', desc: 'Perhitungan nilai data secara real-time dan feedback visual konfirmasi aksi berhasil.' }
+            { title: 'Komentar Bertingkat (Thread) & Balasan', desc: 'Sistem diskusi terstruktur per postingan dengan notifikasi balasan.' },
+            { title: 'Bookmark, Upvote & Moderasi Konten', desc: 'Fitur simpan konten favorit dan pelaporan/moderasi konten oleh admin.' }
           ]
         },
         {
-          name: 'Manajemen Data, Riwayat & Arsip',
+          name: 'Direktori Anggota & Agenda Kegiatan',
+          tasks: [
+            { title: 'Profil Anggota & Lencana Kontribusi', desc: 'Halaman profil anggota lengkap dengan riwayat postingan dan peran komunitas.' },
+            { title: 'Kalender Event & RSVP Peserta', desc: 'Publikasi jadwal acara komunitas beserta tombol konfirmasi kehadiran peserta.' }
+          ]
+        }
+      ],
+      fr: [
+        { id: 'FR-001', name: 'Publikasi & Pencarian Konten Komunitas', actor: 'Anggota', pre: 'Anggota telah masuk ke platform.', in: 'Judul, tag topik, dan isi konten.', proc: 'Validasi konten, sanitasi HTML/Markdown, dan simpan ke feed publik.', out: 'Postingan tampil di beranda sesuai kategori.', err: 'Peringatan jika judul atau isi masih kosong.' },
+        { id: 'FR-002', name: 'Diskusi & RSVP Agenda Acara', actor: 'Anggota', pre: 'Anggota membuka detail postingan atau acara.', in: 'Teks komentar atau klik tombol RSVP.', proc: 'Sistem menyimpan komentar/kehadiran dan memperbarui jumlah peserta.', out: 'Komentar tampil real-time dan status RSVP tercatat.', err: 'Cegah duplikasi RSVP pada acara yang sama.' }
+      ],
+      dataModel: `
+- **posts**: \`id\` (UUID, PK), \`author_id\` (UUID), \`title\` (VARCHAR), \`body_md\` (TEXT), \`tags\` (JSONB), \`created_at\` (TIMESTAMPTZ)
+- **comments**: \`id\` (UUID, PK), \`post_id\` (UUID, FK), \`author_id\` (UUID), \`content\` (TEXT), \`created_at\` (TIMESTAMPTZ)
+- **events**: \`id\` (UUID, PK), \`title\` (VARCHAR), \`event_date\` (TIMESTAMPTZ), \`location\` (VARCHAR), \`rsvp_count\` (INT)
+`,
+      apis: `
+- \`GET /api/posts?tag=&q=\` - Mengambil daftar postingan komunitas.
+- \`POST /api/posts\` - Membuat postingan atau diskusi baru.
+- \`POST /api/posts/:id/comments\` - Menambahkan komentar pada postingan.
+`
+    };
+  } else {
+    // General Domain: Dynamically customized via ML-extracted keywords (zero transaction/rekapitulasi leaks)
+    const keywords = mlResult.topKeywords;
+    const mainSubject = keywords.slice(0, 3).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || 'Sistem Terpadu';
+    const actionSubject = keywords[0] ? (keywords[0].charAt(0).toUpperCase() + keywords[0].slice(1)) : 'Operasional';
+
+    config = {
+      title: `Sistem ${mainSubject} Terstruktur`,
+      targetUser: answers.audience || `Pengguna utama dan pengelola sistem ${mainSubject}.`,
+      problem: `Pengelolaan aktivitas ${mainSubject} saat ini masih tersebar, minim struktur data yang konsisten, dan belum memiliki alur kerja terpusat yang mudah dipantau.`,
+      phases: [
+        {
+          name: `Ruang Kerja Utama & Navigasi ${mainSubject}`,
+          tasks: [
+            { title: `Tampilan Utama & Ringkasan Status ${mainSubject}`, desc: `Penyusunan antarmuka utama dengan navigasi terstruktur, kartu ringkasan status, dan akses cepat ke modul inti.` },
+            { title: `Form Input & Validasi Data ${actionSubject}`, desc: `Pembuatan form interaktif dengan validasi field wajib, sanitasi input, dan umpan balik error yang jelas.` },
+            { title: 'Sinkronisasi State & Pembaruan Instan', desc: `Penerapan state management reaktif agar setiap perubahan data langsung tercermin di antarmuka.` }
+          ]
+        },
+        {
+          name: `Pengolahan Data & Logika Inti ${actionSubject}`,
+          tasks: [
+            { title: `Mesin Logika Spesifik ${actionSubject}`, desc: `Implementasi aturan bisnis dan pemrosesan data yang disesuaikan penuh dengan kebutuhan ${mainSubject}.` },
+            { title: 'Filter Bertingkat & Pencarian Cepat', desc: 'Pencarian data instan dengan filter kategori, status, dan pengurutan yang responsif.' },
+            { title: 'Pembaruan Status & Notifikasi Aksi', desc: 'Konfirmasi visual dan notifikasi status setiap kali proses berhasil atau perlu ditinjau.' }
+          ]
+        },
+        {
+          name: 'Manajemen Riwayat, Detail & Arsip',
           tasks: [
             { title: 'Tabel Riwayat Aktivitas & Log Perubahan', desc: 'Pencatatan rekam jejak setiap aksi pengguna lengkap dengan penanda waktu (timestamp) dan status.' },
-            { title: 'Detail Data & Modal Tinjauan (Inspector)', desc: 'Antarmuka modal untuk memeriksa detail riwayat data secara lengkap dan opsi koreksi data.' },
+            { title: 'Tampilan Detail & Panel Penyuntingan', desc: 'Antarmuka modal/drawer untuk memeriksa detail item secara lengkap dan melakukan pembaruan data.' },
             { title: 'Pemberitahuan & Notifikasi Aksi Selesai', desc: 'Sistem toast dan alert status untuk memberitahu keberhasilan atau kegagalan aksi pengguna.' }
           ]
         },
         {
-          name: 'Pelaporan, Ringkasan & Ekspor Berkas',
+          name: 'Analitik Progres & Ekspor Dokumentasi',
           tasks: [
-            { title: 'Dashboard Grafik Analitik & Rekapitulasi', desc: 'Visualisasi grafik tren data harian, mingguan, dan bulanan untuk mempermudah evaluasi.' },
-            { title: 'Fitur Ekspor Dokumen (Excel / PDF / Word)', desc: 'Ekspor data tabel ke format berkas resmi yang rapi dan siap cetak untuk pelaporan.' }
+            { title: 'Dashboard Visualisasi Tren & Statistik', desc: 'Visualisasi grafik perkembangan data harian dan mingguan untuk mempermudah evaluasi.' },
+            { title: 'Fitur Ekspor Dokumen (Markdown / PDF / Word)', desc: 'Ekspor ringkasan data dan laporan ke format berkas yang rapi dan siap dibagikan.' }
           ]
         },
         {

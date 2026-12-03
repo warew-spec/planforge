@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { synthesizeContextualPRDAndTasks } from './src/synthesizer.js';
+import { classifyIntentML } from './src/ml-engine.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -204,6 +205,8 @@ async function handleGenerate(req, res) {
 
       const linkSummaries = await collectAndFetchLinks([referenceUrl, idea, answers.idea, answers.features]);
       const validLinks = linkSummaries.filter(l => l.ok);
+      const linkText = validLinks.map(l => `${l.title || ''} ${l.description || ''} ${l.headings || ''} ${l.excerpt || ''}`).join(' ');
+      const mlAnalysis = classifyIntentML(`${idea} ${answers.idea || ''} ${answers.features || ''} ${linkText}`);
       const linkPromptSection = validLinks.length > 0
         ? `\n\nKONTEKS LINK REFERENSI YANG DIBACA OTOMATIS:\n${validLinks.map((l, idx) =>
             `[Link ${idx + 1}] ${l.url}\n- Judul: ${l.title}\n- Deskripsi: ${l.description || '-'}\n- Heading Utama: ${l.headings || '-'}\n- Ringkasan Konten: ${l.excerpt}`
@@ -214,44 +217,54 @@ async function handleGenerate(req, res) {
       const groqKey = (process.env.GROQ_API_KEY || '').trim();
       const openAiKey = (process.env.OPENAI_API_KEY || '').trim();
 
-      const prompt = `Anda adalah seorang Senior Product Manager & Software Architect kelas dunia.
-Tugas Anda adalah merumuskan PRD (Product Requirements Document) komprehensif dan Task List siap garap untuk AI Coding Agent (Cursor, Windsurf, Claude Code) dalam bahasa Indonesia.
+      const systemRolePrompt = `Anda adalah Principal Product Architect & Domain Expert.
+Aturan keras:
+1. KUASAI MATERI DOMAIN: Jabarkan arsitektur, entitas database, API endpoint, user flow, dan modul fitur secara mendalam sesuai ilmu domain tersebut.
+2. DILARANG COPY-PASTE MENTAH: Jangan hanya mengulang atau menyalin mentah kalimat input pengguna. Terjemahkan ide singkat pengguna menjadi spesifikasi teknis yang matang, konkret, dan siap dieksekusi tim engineering.
+3. ZERO CROSS-DOMAIN LEAK: Jangan pernah memasukkan istilah transaksi, kasir, pembayaran, atau rekapitulasi keuangan kecuali topik/ide/link pengguna memang tentang perdagangan, POS, e-commerce, atau keuangan.`;
 
-DATA INPUT:
+      const prompt = `Tugas Anda adalah merumuskan PRD (Product Requirements Document) komprehensif dan Task List siap garap untuk AI Coding Agent (Cursor, Windsurf, Claude Code) dalam bahasa Indonesia.
+
+DATA INPUT PENGGUNA:
 Ide Produk: ${idea || answers.idea}
 Target Pengguna: ${answers.audience || 'Pengguna spesifik yang relevan dengan domain produk ini'}
 Fitur yang Diinginkan: ${answers.features || 'Rancang 5-7 modul fitur esensial yang wajib ada untuk produk ini'}
 Tech Stack: ${answers.tech || 'Modern Web Stack (Next.js/React, Tailwind CSS, Supabase)'}
-Batasan: ${answers.constraints || 'MVP selesai dalam 1-2 minggu'}${linkPromptSection}
+Batasan: ${answers.constraints || 'MVP selesai dalam 1-2 minggu'}
+
+HASIL KLASIFIKASI SEMANTIK (ML TF-IDF + Cosine Similarity):
+- Domain Terdeteksi: ${mlAnalysis.domain} (confidence: ${mlAnalysis.confidence})
+- Kata Kunci Inti: ${mlAnalysis.topKeywords.join(', ') || '-'}${linkPromptSection}
 
 PANDUAN MUTLAK:
-1. SINKRONISASI KONTEKS: Seluruh isi dokumen PRD dan Task List HARUS 100% spesifik dan relevan dengan konteks ide "${idea || answers.idea}" serta konteks link referensi (jika ada). JANGAN PERNAH membuat teks generik atau mencampuradukkan domain yang tidak diminta! Contohnya: jika ide tentang website pembelajaran/LMS, fokus pada katalog materi, video/modul belajar, kuis, progres belajar, sertifikat — JANGAN memasukkan fitur transaksi, kasir, atau pembayaran kecuali benar-benar diminta oleh pengguna atau ada pada link referensi.
-2. MODUL FITUR & TASKS: Wajib membagi sistem ke dalam 5 sampai 7 modul fitur ("Fase 1: ...", "Fase 2: ...", dst.). Setiap modul WAJIB memiliki 3 sampai 4 sub-task spesifik dan konkret yang siap dieksekusi developer.
+1. SINKRONISASI KONTEKS & PENGUASAAN MATERI: Seluruh isi PRD dan Task List HARUS 100% menguasai domain "${mlAnalysis.domain}" dan konteks spesifik dari ide & link referensi. Contoh: jika domain "lms_education" (website pembelajaran), jabarkan silabus/kurikulum, modul video/artikel, latihan soal/kuis, rubrik evaluasi, pelacakan progres belajar, forum diskusi, dan sertifikat — JANGAN ada kata transaksi, rekapitulasi kas, atau checkout kecuali diminta eksplisit.
+2. MODUL FITUR & TASKS: Wajib membagi sistem ke dalam 5 sampai 7 modul fitur ("Fase 1: ...", "Fase 2: ...", dst.). Setiap modul WAJIB memiliki 3 sampai 4 sub-task teknis yang spesifik dan konkret (bukan kalimat copy-paste dari ide pengguna).
 3. KELENGKAPAN PRD:
-   - FR-001 s.d. FR-00N: Rincikan Aktor, Prekondisi, Sub-fitur, Input & Validasi, Logika/Proses, Output/Feedback, dan Error Handling.
-   - NFR: Performa, Keamanan, Keandalan, dan UX.
-   - Model Data: Entitas utama, tipe data, relasi.
-   - API: Endpoint RESTful spesifik (metode, path, fungsi).
-   - Edge Cases: Kasus ekstrem dan pemulihannya.
-   - DoD: Kriteria verifikasi rilis.
+   - 1. Overview: Visi produk, masalah yang diselesaikan, persona pengguna spesifik, dan nilai tambah utama.
+   - 2. Requirements: Kebutuhan fungsional spesifik domain (FR-001..N), kebutuhan non-fungsional yang relevan dengan domain, dan batasan MVP.
+   - 3. Core Features: Ringkasan arsitektur modul fitur pokok.
+   - 4. User Flow: Alur end-to-end pengguna utama + penanganan edge cases.
+   - 5. Architecture: Arsitektur frontend/backend + daftar endpoint RESTful spesifik domain (jangan pakai /api/v1/items generik!).
+   - 6. Database Schema: Tabel/entitas relasional spesifik domain lengkap dengan kolom & tipe data.
+   - 7. Tech Stack: Detail teknologi yang dipakai.
 
 Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format schema JSON harus tepat seperti ini:
 {
   "prd": {
-    "1. Overview": "Ringkasan eksekutif produk, target pengguna, persona, dan problem statement spesifik.",
-    "2. Requirements": "Fungsional:\n• [Poin kebutuhan fungsional 1]\n• [Poin kebutuhan fungsional 2]\n• [Poin kebutuhan fungsional 3 s.d 8]\n\nNon-fungsional:\n• Antarmuka responsif dan cepat diakses dari browser desktop maupun tablet.\n• Validasi data input dan konsistensi state akurat di setiap alur sistem.\n• Seluruh data pengguna dan entitas sistem tersimpan aman dan terenkripsi.\n• Waktu respons aksi antarmuka di bawah 200 milidetik.\n\nBatasan:\n• Stack teknologi dikunci (${answers.tech || 'Next.js, Node.js, PostgreSQL, Docker'}) berbasis starter template modern.\n• Target MVP diselesaikan dalam 1-2 minggu.",
-    "3. Core Features": "Ringkasan pembagian modul fitur pokok sistem.",
-    "4. User Flow": "1. Langkah awal pengguna membuka sistem...\n2. Langkah input dan eksekusi tugas...\n3. Pemrosesan logika dan validasi data...\n4. Konfirmasi visual dan penyimpanan permanen.\n\nPenanganan Kasus Ekstrem:\n• Gangguan Jaringan: Aplikasi mempertahankan status dan sinkronisasi otomatis.\n• Error Validasi: Menampilkan feedback jelas di kolom terkait.",
-    "5. Architecture": "Arsitektur frontend, state management, dan spesifikasi kontrak RESTful API:\n• GET /api/v1/items -> Mengambil data (Status 200 OK)\n• POST /api/v1/items -> Menyimpan data baru (Status 201 Created)\n• PUT /api/v1/items/:id -> Memperbarui data (Status 200 OK)\n• DELETE /api/v1/items/:id -> Menghapus data (Status 204 No Content)",
-    "6. Database Schema": "Model data entitas pokok, atribut, tipe data, dan relasi data.",
-    "7. Tech Stack": "Detail spesifikasi tech stack yang digunakan dan runtime environment."
+    "1. Overview": "...",
+    "2. Requirements": "Fungsional:\n• ...\n\nNon-fungsional:\n• ...\n\nBatasan:\n• ...",
+    "3. Core Features": "...",
+    "4. User Flow": "1. ...\n2. ...",
+    "5. Architecture": "...",
+    "6. Database Schema": "...",
+    "7. Tech Stack": "..."
   },
   "tasks": [
     {
       "id": "t-1",
       "phase": "Fase 1: [Nama Modul Fitur 1]",
-      "title": "[Nama Sub-Fitur 1]",
-      "desc": "[Instruksi teknis pengerjaan task]",
+      "title": "[Nama Sub-Fitur Konkret]",
+      "desc": "[Instruksi teknis pengerjaan task yang spesifik]",
       "status": "todo",
       "completed": false
     }
@@ -273,9 +286,10 @@ Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format sche
               headers: { 'Content-Type': 'application/json' },
               signal: AbortSignal.timeout(35000),
               body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemRolePrompt }] },
                 contents: [{ parts: [{ text: prompt }] }],
                 generationConfig: {
-                  temperature: 0.7,
+                  temperature: 0.65,
                   responseMimeType: 'application/json'
                 }
               })
@@ -345,13 +359,14 @@ Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format sche
         } catch {}
       }
 
-      // If cloud AI fails or is unavailable, use our domain synthesizer
+      // If cloud AI fails or is unavailable, use our ML-powered domain synthesizer
       const synthesized = synthesizeContextualPRDAndTasks(idea, answers, linkSummaries);
       return sendJSON(res, 200, {
         success: true,
         prd: synthesized.prd,
         tasks: synthesized.tasks,
         synthesized: true,
+        mlAnalysis,
         analyzedLinks: linkSummaries.map(l => ({ url: l.url, title: l.title || l.url, ok: l.ok }))
       });
     } catch (err) {
