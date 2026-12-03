@@ -101,23 +101,127 @@ function decodeHtmlEntities(str) {
     .replace(/&nbsp;/gi, ' ');
 }
 
+async function fetchViaJinaReader(url) {
+  try {
+    const readerUrl = `https://r.jina.ai/${url}`;
+    const res = await fetch(readerUrl, {
+      method: 'GET',
+      signal: AbortSignal.timeout(9000),
+      headers: {
+        'Accept': 'text/plain, text/markdown;q=0.9',
+        'X-No-Cache': 'true'
+      }
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (!text || text.trim().length < 80) return null;
+
+    const titleLine = text.match(/^Title:\s*(.+)$/m);
+    const title = titleLine ? titleLine[1].trim() : '';
+    const headings = Array.from(text.matchAll(/^#{1,3}\s+(.+)$/gm))
+      .map(m => m[1].trim())
+      .filter(h => h.length > 2 && h.length < 120)
+      .slice(0, 15);
+    const bullets = Array.from(text.matchAll(/^[-*]\s+(.+)$/gm))
+      .map(m => m[1].trim())
+      .filter(b => b.length > 6 && b.length < 180)
+      .slice(0, 15);
+
+    const cleanedBody = text
+      .replace(/^Title:.*$/m, '')
+      .replace(/^URL Source:.*$/m, '')
+      .replace(/^Markdown Content:.*$/m, '')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 3200);
+
+    return {
+      title,
+      headings: Array.from(new Set(headings)).join(' | '),
+      features: Array.from(new Set(bullets)),
+      excerpt: cleanedBody,
+      source: 'spa-reader'
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchGitHubRepoSummary(url) {
+  const m = url.match(/^https?:\/\/github\.com\/([^/]+)\/([^/#?]+)/i);
+  if (!m) return null;
+  const owner = m[1];
+  const repo = m[2].replace(/\.git$/i, '');
+  try {
+    const [repoRes, readmeRes] = await Promise.all([
+      fetch(`https://api.github.com/repos/${owner}/${repo}`, {
+        signal: AbortSignal.timeout(6000),
+        headers: { 'User-Agent': 'PlanForgeBot/1.0', 'Accept': 'application/vnd.github+json' }
+      }),
+      fetch(`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/README.md`, {
+        signal: AbortSignal.timeout(6000),
+        headers: { 'User-Agent': 'PlanForgeBot/1.0' }
+      })
+    ]);
+    let title = `${owner}/${repo}`;
+    let description = '';
+    if (repoRes.ok) {
+      const meta = await repoRes.json();
+      title = meta.full_name || title;
+      description = meta.description || '';
+    }
+    let readme = '';
+    let headings = '';
+    let features = [];
+    if (readmeRes.ok) {
+      const rawMd = await readmeRes.text();
+      headings = Array.from(rawMd.matchAll(/^#{1,3}\s+(.+)$/gm)).map(x => x[1].trim()).slice(0, 15).join(' | ');
+      features = Array.from(rawMd.matchAll(/^[-*]\s+(.+)$/gm)).map(x => x[1].trim()).filter(x => x.length > 6 && x.length < 180).slice(0, 15);
+      readme = rawMd.replace(/```[\s\S]*?```/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 3000);
+    }
+    if (!description && !readme) return null;
+    return {
+      url,
+      ok: true,
+      title,
+      description,
+      headings,
+      features,
+      excerpt: readme || description,
+      source: 'github'
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchLinkSummary(url) {
   try {
+    if (/^https?:\/\/github\.com\/[^/]+\/[^/]+/i.test(url)) {
+      const gh = await fetchGitHubRepoSummary(url);
+      if (gh) return gh;
+    }
+
     const res = await fetch(url, {
       method: 'GET',
       redirect: 'follow',
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(7000),
       headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; PlanForgeBot/1.0)',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
         'Accept': 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8'
       }
     });
     if (!res.ok) {
+      const jinaFallback = await fetchViaJinaReader(url);
+      if (jinaFallback) {
+        return { url, ok: true, description: '', ...jinaFallback };
+      }
       return { url, ok: false, error: `HTTP ${res.status}` };
     }
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     const raw = await res.text();
-    const limited = raw.slice(0, 250000);
+    const limited = raw.slice(0, 300000);
 
     if (!contentType.includes('html') && !limited.trim().startsWith('<')) {
       return {
@@ -126,7 +230,9 @@ async function fetchLinkSummary(url) {
         title: url,
         description: '',
         headings: '',
-        excerpt: limited.replace(/\s+/g, ' ').trim().slice(0, 2200)
+        features: [],
+        excerpt: limited.replace(/\s+/g, ' ').trim().slice(0, 3000),
+        source: 'text'
       };
     }
 
@@ -142,8 +248,13 @@ async function fetchLinkSummary(url) {
     const headingMatches = Array.from(limited.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi))
       .map(m => decodeHtmlEntities(m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()))
       .filter(Boolean)
-      .slice(0, 12);
+      .slice(0, 15);
     const headings = Array.from(new Set(headingMatches)).join(' | ');
+
+    const liMatches = Array.from(limited.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi))
+      .map(m => decodeHtmlEntities(m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()))
+      .filter(x => x.length >= 8 && x.length <= 160)
+      .slice(0, 15);
 
     const bodyText = decodeHtmlEntities(
       limited
@@ -154,10 +265,41 @@ async function fetchLinkSummary(url) {
         .replace(/<[^>]+>/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
-    ).slice(0, 2200);
+    ).slice(0, 3000);
 
-    return { url, ok: true, title, description, headings, excerpt: bodyText };
+    // If direct HTML has very little readable text (likely a JS SPA like React/Vite/Next client app),
+    // automatically render & extract via Jina Reader so we actually read the real page content!
+    if (bodyText.length < 350) {
+      const spaData = await fetchViaJinaReader(url);
+      if (spaData && spaData.excerpt && spaData.excerpt.length > bodyText.length) {
+        return {
+          url,
+          ok: true,
+          title: spaData.title || title,
+          description,
+          headings: spaData.headings || headings,
+          features: spaData.features.length > 0 ? spaData.features : liMatches,
+          excerpt: spaData.excerpt,
+          source: 'spa-reader'
+        };
+      }
+    }
+
+    return {
+      url,
+      ok: true,
+      title,
+      description,
+      headings,
+      features: Array.from(new Set(liMatches)),
+      excerpt: bodyText,
+      source: 'direct'
+    };
   } catch (err) {
+    const jinaFallback = await fetchViaJinaReader(url);
+    if (jinaFallback) {
+      return { url, ok: true, description: '', ...jinaFallback };
+    }
     return { url, ok: false, error: err.message || 'Gagal membaca link' };
   }
 }
@@ -205,11 +347,12 @@ async function handleGenerate(req, res) {
 
       const linkSummaries = await collectAndFetchLinks([referenceUrl, idea, answers.idea, answers.features]);
       const validLinks = linkSummaries.filter(l => l.ok);
-      const linkText = validLinks.map(l => `${l.title || ''} ${l.description || ''} ${l.headings || ''} ${l.excerpt || ''}`).join(' ');
-      const mlAnalysis = classifyIntentML(`${idea} ${answers.idea || ''} ${answers.features || ''} ${linkText}`);
+      const linkText = validLinks.map(l => `${l.title || ''} ${l.description || ''} ${l.headings || ''} ${(l.features || []).join(' ')} ${l.excerpt || ''}`).join(' ');
+      // Weight user's explicit idea 3x higher than incidental link metadata
+      const mlAnalysis = classifyIntentML(`${idea} ${idea} ${idea} ${answers.idea || ''} ${answers.features || ''} ${linkText}`);
       const linkPromptSection = validLinks.length > 0
-        ? `\n\nKONTEKS LINK REFERENSI YANG DIBACA OTOMATIS:\n${validLinks.map((l, idx) =>
-            `[Link ${idx + 1}] ${l.url}\n- Judul: ${l.title}\n- Deskripsi: ${l.description || '-'}\n- Heading Utama: ${l.headings || '-'}\n- Ringkasan Konten: ${l.excerpt}`
+        ? `\n\nKONTEKS LINK REFERENSI YANG SUDAH DIBACA LANGSUNG (${validLinks.length} URL):\n${validLinks.map((l, idx) =>
+            `[Link ${idx + 1}] ${l.url} (via ${l.source || 'direct'})\n- Judul: ${l.title}\n- Deskripsi: ${l.description || '-'}\n- Heading Utama: ${l.headings || '-'}\n- Fitur/Poin Terdeteksi: ${(l.features || []).slice(0, 10).join(' | ') || '-'}\n- Konten Halaman: ${l.excerpt}`
           ).join('\n\n')}`
         : '';
 
@@ -275,19 +418,20 @@ Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format sche
 
       if (geminiKey) {
         const candidateModels = [
+          'gemini-2.5-flash',
           'gemini-flash-lite-latest',
           'gemini-pro-latest'
         ];
+        const fullGeminiPrompt = `${systemRolePrompt}\n\n${prompt}`;
         for (const targetModel of candidateModels) {
           try {
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${geminiKey}`;
             const aiRes = await fetch(url, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              signal: AbortSignal.timeout(35000),
+              signal: AbortSignal.timeout(22000),
               body: JSON.stringify({
-                systemInstruction: { parts: [{ text: systemRolePrompt }] },
-                contents: [{ parts: [{ text: prompt }] }],
+                contents: [{ parts: [{ text: fullGeminiPrompt }] }],
                 generationConfig: {
                   temperature: 0.65,
                   responseMimeType: 'application/json'

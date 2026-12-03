@@ -20,7 +20,7 @@ const DOMAIN_CORPUS = {
   clinic:
     'klinik dokter pasien perawat apotek apoteker puskesmas rumah sakit rekam medis rme soap diagnosa keluhan gejala tanda vital resep e-resep obat dosis alergi poli antrean kunjungan jadwal praktik kesehatan medis',
   booking_facility:
-    'booking reservasi pemesanan jadwal slot waktu kalender lapangan futsal badminton gor olahraga studio foto salon barbershop spa pijat terapi meeting room antrian kedatangan dp konfirmasi',
+    'booking reservasi pemesanan jadwal slot waktu kalender lapangan futsal badminton gor olahraga studio foto barbershop salon spa pijat terapi meeting room antrian kedatangan dp konfirmasi',
   workflow_automation:
     'workflow otomasi automation pipeline alur kerja task manager manajemen proyek kanban board sprint backlog tiket issue tim kolaborasi notifikasi webhook trigger scheduler trello jira notion asana',
   finance:

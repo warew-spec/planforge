@@ -26,8 +26,8 @@ export function detectDomain(text) {
 export function synthesizeContextualPRDAndTasks(idea, answers = {}, linkSummaries = []) {
   const cleanIdea = (idea || answers.idea || 'Aplikasi Web Inovatif').trim();
   const validLinks = Array.isArray(linkSummaries) ? linkSummaries.filter(l => l && l.ok) : [];
-  const linkTextForDetection = validLinks.map(l => `${l.title || ''} ${l.description || ''} ${l.headings || ''}`).join(' ');
-  const combinedInput = `${cleanIdea} ${answers.features || ''} ${linkTextForDetection}`;
+  const linkTextForDetection = validLinks.map(l => `${l.title || ''} ${l.description || ''} ${l.headings || ''} ${(l.features || []).join(' ')}`).join(' ');
+  const combinedInput = `${cleanIdea} ${cleanIdea} ${cleanIdea} ${answers.features || ''} ${linkTextForDetection}`;
   const mlResult = classifyIntentML(combinedInput);
   const domain = mlResult.domain !== 'general' ? mlResult.domain : detectDomain(combinedInput);
   const tech = answers.tech || 'Next.js 14 (App Router), TypeScript, Tailwind CSS, Supabase / PostgreSQL';
@@ -570,6 +570,26 @@ export function synthesizeContextualPRDAndTasks(idea, answers = {}, linkSummarie
     };
   }
 
+  // If reference links provided concrete headings/features, add a dedicated Reference-Inspired Module
+  if (validLinks.length > 0) {
+    const linkPoints = validLinks
+      .flatMap(l => [
+        ...(Array.isArray(l.features) ? l.features : []),
+        ...(l.headings ? l.headings.split('|').map(s => s.trim()) : [])
+      ])
+      .filter(p => p && p.length > 4 && p.length < 100)
+      .slice(0, 4);
+    if (linkPoints.length > 0) {
+      config.phases.push({
+        name: `Adaptasi Fitur dari Referensi (${validLinks[0].title ? validLinks[0].title.slice(0, 32) : 'Web Referensi'})`,
+        tasks: linkPoints.map(pt => ({
+          title: `Implementasi: ${pt.slice(0, 70)}`,
+          desc: `Mengadaptasi konsep/bagian "${pt}" yang terbaca dari link referensi (${validLinks[0].url}) agar selaras dengan ${config.title}.`
+        }))
+      });
+    }
+  }
+
   // Construct tasks
   let taskCounter = 1;
   const tasks = [];
@@ -590,7 +610,10 @@ export function synthesizeContextualPRDAndTasks(idea, answers = {}, linkSummarie
   const isRetail = domain === 'retail_pos';
 
   const linkContextBlock = validLinks.length > 0
-    ? `\n\n**Referensi Link yang Dianalisis:**\n${validLinks.map(l => `- [${l.title || l.url}](${l.url})${l.description ? `: ${l.description}` : ''}`).join('\n')}`
+    ? `\n\n**Referensi Link yang Dianalisis (${validLinks.length} URL):**\n${validLinks.map(l => {
+        const meta = l.description || (l.headings ? `Topik terbaca: ${l.headings.slice(0, 180)}` : '');
+        return `- [${l.title || l.url}](${l.url})${meta ? ` — ${meta}` : ''}`;
+      }).join('\n')}`
     : '';
 
   // Construct 7-section PRD (PlanForge standard)
