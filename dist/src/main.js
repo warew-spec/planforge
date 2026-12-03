@@ -471,17 +471,26 @@ ${tech}
 
 // Live AI Caller (Backend Proxy Server / Direct Gemini / OpenAI / Groq)
 async function callLiveAI(idea, answers = {}) {
+  const proj = getActiveProject();
+  const referenceUrl = answers.referenceUrl || proj.referenceUrl || '';
+
   // 1. Coba panggil Backend Server terlebih dahulu jika tersedia (Zero Client Key needed)
   try {
     const serverRes = await fetch('/api/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idea, answers })
+      body: JSON.stringify({ idea, answers, referenceUrl })
     });
     if (serverRes.ok) {
       const data = await serverRes.json();
       if (data && data.success && data.prd && Array.isArray(data.tasks)) {
         data.tasks = data.tasks.map(normalizeTask);
+        if (Array.isArray(data.analyzedLinks)) {
+          const okLinks = data.analyzedLinks.filter(l => l.ok);
+          if (okLinks.length > 0) {
+            showToast(`Berhasil membaca ${okLinks.length} link referensi untuk konteks AI.`);
+          }
+        }
         return data;
       }
       if (data && !data.success && data.error) {
@@ -501,6 +510,27 @@ async function callLiveAI(idea, answers = {}) {
     return generateRuleBasedPRDAndTasks(idea, answers);
   }
 
+  let linkPromptSection = '';
+  const hasUrl = /https?:\/\/[^\s]+/i.test(`${referenceUrl} ${idea} ${answers.idea || ''}`);
+  if (hasUrl) {
+    try {
+      const linkRes = await fetch('/api/fetch-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: referenceUrl, text: `${idea} ${answers.idea || ''}` })
+      });
+      if (linkRes.ok) {
+        const linkData = await linkRes.json();
+        const validLinks = (linkData.links || []).filter(l => l.ok);
+        if (validLinks.length > 0) {
+          linkPromptSection = `\n\nKONTEKS LINK REFERENSI YANG DIBACA OTOMATIS:\n${validLinks.map((l, idx) =>
+            `[Link ${idx + 1}] ${l.url}\n- Judul: ${l.title}\n- Deskripsi: ${l.description || '-'}\n- Heading Utama: ${l.headings || '-'}\n- Ringkasan Konten: ${l.excerpt}`
+          ).join('\n\n')}`;
+        }
+      }
+    } catch {}
+  }
+
   const prompt = `Anda adalah seorang Senior Product Manager & Software Architect kelas dunia.
 Tugas Anda adalah merumuskan PRD (Product Requirements Document) komprehensif dan Task List siap garap untuk AI Coding Agent (Cursor, Windsurf, Claude Code) dalam bahasa Indonesia.
 
@@ -509,10 +539,10 @@ Ide Produk: ${idea || answers.idea}
 Target Pengguna: ${answers.audience || 'Pengguna spesifik yang relevan dengan domain produk ini'}
 Fitur yang Diinginkan: ${answers.features || 'Rancang 5-7 modul fitur esensial yang wajib ada untuk produk ini'}
 Tech Stack: ${answers.tech || 'Modern Web Stack (Next.js/React, Tailwind CSS, Supabase)'}
-Batasan: ${answers.constraints || 'MVP selesai dalam 1-2 minggu'}
+Batasan: ${answers.constraints || 'MVP selesai dalam 1-2 minggu'}${linkPromptSection}
 
 PANDUAN MUTLAK:
-1. SINKRONISASI KONTEKS: Seluruh isi dokumen PRD dan Task List HARUS 100% spesifik dan relevan dengan konteks ide "${idea || answers.idea}". JANGAN PERNAH membuat teks generik seperti "Dashboard Umum" atau "Pemrosesan Data Umum". Jika ide tentang Kasir, rancang fitur seputar barcode scanner, keranjang belanja, varian harga, metode pembayaran tunai/qris, cetak struk thermal, laporan laba rugi.
+1. SINKRONISASI KONTEKS: Seluruh isi dokumen PRD dan Task List HARUS 100% spesifik dan relevan dengan konteks ide "${idea || answers.idea}" serta konteks link referensi (jika ada). JANGAN PERNAH membuat teks generik atau mencampuradukkan domain yang tidak diminta! Jika ide tentang website pembelajaran/LMS, fokus pada materi, video/modul, kuis, progres, sertifikat — JANGAN memasukkan fitur transaksi, kasir, atau pembayaran kecuali benar-benar diminta oleh pengguna atau ada pada link referensi.
 2. MODUL FITUR & TASKS: Wajib membagi sistem ke dalam 5 sampai 7 modul fitur ("Fase 1: ...", "Fase 2: ...", dst.). Setiap modul WAJIB memiliki 3 sampai 4 sub-task spesifik dan konkret yang siap dieksekusi developer.
 3. KELENGKAPAN PRD:
    - FR-001 s.d. FR-00N: Rincikan Aktor, Prekondisi, Sub-fitur, Input & Validasi, Logika/Proses, Output/Feedback, dan Error Handling.
@@ -1042,8 +1072,19 @@ function renderHome() {
         <textarea
           id="quickIdeaInput"
           class="quick-textarea"
-          placeholder="Ceritakan ide produk yang mau kamu buat... (Misal: Aplikasi pencatatan pengeluaran harian via scan struk kamera, simpel dan rekap bulanan)."
+          placeholder="Ceritakan ide produk yang mau kamu buat... (Misal: Website pembelajaran interaktif dengan modul video, kuis otomatis, dan pelacakan progres siswa)."
         >${esc(proj.ideaInput)}</textarea>
+
+        <div class="quick-url-wrap">
+          <span class="quick-url-icon" title="AI akan membaca isi halaman dari link referensi ini">🔗</span>
+          <input
+            id="quickRefUrlInput"
+            type="url"
+            class="quick-url-input"
+            placeholder="Link referensi web (opsional, misal: https://contoh.com — AI akan membaca isi link ini)"
+            value="${esc(proj.referenceUrl || '')}"
+          />
+        </div>
 
         <div class="quick-box-footer">
           <div class="quick-templates">
@@ -1298,7 +1339,7 @@ function getNormalizedPRD(proj) {
   // 4. User Flow
   let userFlowContent = findSectionContent(['User Flow', 'Alur Pengguna']);
   if (!userFlowContent) {
-    userFlowContent = `1. Pengguna membuka aplikasi dan sistem memuat tampilan utama.\n2. Pengguna mengeksekusi alur tugas pokok secara interaktif.\n3. Sistem memvalidasi input dan menyimpan pembaruan secara instan.\n4. Pengguna melihat konfirmasi visual dan hasil transaksi tersimpan dengan aman.`;
+    userFlowContent = `1. Pengguna membuka aplikasi dan sistem memuat tampilan utama.\n2. Pengguna mengeksekusi alur tugas pokok secara interaktif.\n3. Sistem memvalidasi input dan menyimpan pembaruan secara instan.\n4. Pengguna melihat konfirmasi visual dan perubahan data tersimpan dengan aman.`;
   }
 
   // 5. Architecture
@@ -2472,6 +2513,17 @@ function render() {
     quickInput.addEventListener('input', (e) => {
       const proj = getActiveProject();
       proj.ideaInput = e.target.value;
+      saveState();
+    });
+  }
+
+  const quickRefUrlInput = document.getElementById('quickRefUrlInput');
+  if (quickRefUrlInput) {
+    quickRefUrlInput.addEventListener('input', (e) => {
+      const proj = getActiveProject();
+      proj.referenceUrl = e.target.value;
+      proj.answers = proj.answers || {};
+      proj.answers.referenceUrl = e.target.value;
       saveState();
     });
   }

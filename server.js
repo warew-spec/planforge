@@ -58,6 +58,134 @@ function sendJSON(res, statusCode, data) {
   res.end(JSON.stringify(data));
 }
 
+function isSafePublicUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function extractUrlsFromText(text) {
+  if (!text || typeof text !== 'string') return [];
+  const matches = text.match(/https?:\/\/[^\s<>"'`)\]]+/gi) || [];
+  const cleaned = matches.map(u => u.replace(/[.,;:!?]+$/, ''));
+  return Array.from(new Set(cleaned)).filter(isSafePublicUrl).slice(0, 3);
+}
+
+function decodeHtmlEntities(str) {
+  return str
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&nbsp;/gi, ' ');
+}
+
+async function fetchLinkSummary(url) {
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(8000),
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; PlanForgeBot/1.0)',
+        'Accept': 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8'
+      }
+    });
+    if (!res.ok) {
+      return { url, ok: false, error: `HTTP ${res.status}` };
+    }
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const raw = await res.text();
+    const limited = raw.slice(0, 250000);
+
+    if (!contentType.includes('html') && !limited.trim().startsWith('<')) {
+      return {
+        url,
+        ok: true,
+        title: url,
+        description: '',
+        headings: '',
+        excerpt: limited.replace(/\s+/g, ' ').trim().slice(0, 2200)
+      };
+    }
+
+    const titleMatch = limited.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title = titleMatch ? decodeHtmlEntities(titleMatch[1].replace(/\s+/g, ' ').trim()) : url;
+
+    const descMatch =
+      limited.match(/<meta[^>]+name=["']description["'][^>]+content=["']([\s\S]*?)["'][^>]*>/i) ||
+      limited.match(/<meta[^>]+content=["']([\s\S]*?)["'][^>]+name=["']description["'][^>]*>/i) ||
+      limited.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([\s\S]*?)["'][^>]*>/i);
+    const description = descMatch ? decodeHtmlEntities(descMatch[1].replace(/\s+/g, ' ').trim()) : '';
+
+    const headingMatches = Array.from(limited.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi))
+      .map(m => decodeHtmlEntities(m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()))
+      .filter(Boolean)
+      .slice(0, 12);
+    const headings = Array.from(new Set(headingMatches)).join(' | ');
+
+    const bodyText = decodeHtmlEntities(
+      limited
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+        .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    ).slice(0, 2200);
+
+    return { url, ok: true, title, description, headings, excerpt: bodyText };
+  } catch (err) {
+    return { url, ok: false, error: err.message || 'Gagal membaca link' };
+  }
+}
+
+async function collectAndFetchLinks(texts) {
+  const combined = texts.filter(Boolean).join('\n');
+  const urls = extractUrlsFromText(combined);
+  if (urls.length === 0) return [];
+  const results = await Promise.all(urls.map(u => fetchLinkSummary(u)));
+  return results;
+}
+
+async function handleFetchLink(req, res) {
+  let body = '';
+  req.on('data', chunk => {
+    body += chunk;
+    if (body.length > 2e5) req.destroy();
+  });
+  req.on('end', async () => {
+    try {
+      const payload = JSON.parse(body || '{}');
+      const links = await collectAndFetchLinks([payload.url || '', payload.text || '']);
+      return sendJSON(res, 200, { success: true, links });
+    } catch (err) {
+      return sendJSON(res, 200, { success: false, links: [], error: err.message });
+    }
+  });
+}
+
 async function handleGenerate(req, res) {
   let body = '';
   req.on('data', chunk => {
@@ -72,6 +200,15 @@ async function handleGenerate(req, res) {
       const payload = JSON.parse(body || '{}');
       const idea = payload.idea || '';
       const answers = payload.answers || {};
+      const referenceUrl = payload.referenceUrl || answers.referenceUrl || '';
+
+      const linkSummaries = await collectAndFetchLinks([referenceUrl, idea, answers.idea, answers.features]);
+      const validLinks = linkSummaries.filter(l => l.ok);
+      const linkPromptSection = validLinks.length > 0
+        ? `\n\nKONTEKS LINK REFERENSI YANG DIBACA OTOMATIS:\n${validLinks.map((l, idx) =>
+            `[Link ${idx + 1}] ${l.url}\n- Judul: ${l.title}\n- Deskripsi: ${l.description || '-'}\n- Heading Utama: ${l.headings || '-'}\n- Ringkasan Konten: ${l.excerpt}`
+          ).join('\n\n')}`
+        : '';
 
       const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
       const groqKey = (process.env.GROQ_API_KEY || '').trim();
@@ -85,10 +222,10 @@ Ide Produk: ${idea || answers.idea}
 Target Pengguna: ${answers.audience || 'Pengguna spesifik yang relevan dengan domain produk ini'}
 Fitur yang Diinginkan: ${answers.features || 'Rancang 5-7 modul fitur esensial yang wajib ada untuk produk ini'}
 Tech Stack: ${answers.tech || 'Modern Web Stack (Next.js/React, Tailwind CSS, Supabase)'}
-Batasan: ${answers.constraints || 'MVP selesai dalam 1-2 minggu'}
+Batasan: ${answers.constraints || 'MVP selesai dalam 1-2 minggu'}${linkPromptSection}
 
 PANDUAN MUTLAK:
-1. SINKRONISASI KONTEKS: Seluruh isi dokumen PRD dan Task List HARUS 100% spesifik dan relevan dengan konteks ide "${idea || answers.idea}". JANGAN PERNAH membuat teks generik seperti "Dashboard Umum" atau "Pemrosesan Data Umum". Jika ide tentang Kasir, rancang fitur seputar barcode scanner, keranjang belanja, varian harga, metode pembayaran tunai/qris, cetak struk thermal, laporan laba rugi.
+1. SINKRONISASI KONTEKS: Seluruh isi dokumen PRD dan Task List HARUS 100% spesifik dan relevan dengan konteks ide "${idea || answers.idea}" serta konteks link referensi (jika ada). JANGAN PERNAH membuat teks generik atau mencampuradukkan domain yang tidak diminta! Contohnya: jika ide tentang website pembelajaran/LMS, fokus pada katalog materi, video/modul belajar, kuis, progres belajar, sertifikat — JANGAN memasukkan fitur transaksi, kasir, atau pembayaran kecuali benar-benar diminta oleh pengguna atau ada pada link referensi.
 2. MODUL FITUR & TASKS: Wajib membagi sistem ke dalam 5 sampai 7 modul fitur ("Fase 1: ...", "Fase 2: ...", dst.). Setiap modul WAJIB memiliki 3 sampai 4 sub-task spesifik dan konkret yang siap dieksekusi developer.
 3. KELENGKAPAN PRD:
    - FR-001 s.d. FR-00N: Rincikan Aktor, Prekondisi, Sub-fitur, Input & Validasi, Logika/Proses, Output/Feedback, dan Error Handling.
@@ -102,7 +239,7 @@ Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format sche
 {
   "prd": {
     "1. Overview": "Ringkasan eksekutif produk, target pengguna, persona, dan problem statement spesifik.",
-    "2. Requirements": "Fungsional:\n• [Poin kebutuhan fungsional 1]\n• [Poin kebutuhan fungsional 2]\n• [Poin kebutuhan fungsional 3 s.d 8]\n\nNon-fungsional:\n• Antarmuka responsif dan cepat diakses dari browser desktop maupun tablet.\n• Perhitungan total dan validasi data akurat tanpa selisih.\n• Data transaksi tersimpan aman dan terenkripsi.\n• Waktu respons aksi antarmuka di bawah 200 milidetik.\n\nBatasan:\n• Stack teknologi dikunci (${answers.tech || 'Next.js, Node.js, PostgreSQL, Docker'}) berbasis starter template modern.\n• Target MVP diselesaikan dalam 1-2 minggu.",
+    "2. Requirements": "Fungsional:\n• [Poin kebutuhan fungsional 1]\n• [Poin kebutuhan fungsional 2]\n• [Poin kebutuhan fungsional 3 s.d 8]\n\nNon-fungsional:\n• Antarmuka responsif dan cepat diakses dari browser desktop maupun tablet.\n• Validasi data input dan konsistensi state akurat di setiap alur sistem.\n• Seluruh data pengguna dan entitas sistem tersimpan aman dan terenkripsi.\n• Waktu respons aksi antarmuka di bawah 200 milidetik.\n\nBatasan:\n• Stack teknologi dikunci (${answers.tech || 'Next.js, Node.js, PostgreSQL, Docker'}) berbasis starter template modern.\n• Target MVP diselesaikan dalam 1-2 minggu.",
     "3. Core Features": "Ringkasan pembagian modul fitur pokok sistem.",
     "4. User Flow": "1. Langkah awal pengguna membuka sistem...\n2. Langkah input dan eksekusi tugas...\n3. Pemrosesan logika dan validasi data...\n4. Konfirmasi visual dan penyimpanan permanen.\n\nPenanganan Kasus Ekstrem:\n• Gangguan Jaringan: Aplikasi mempertahankan status dan sinkronisasi otomatis.\n• Error Validasi: Menampilkan feedback jelas di kolom terkait.",
     "5. Architecture": "Arsitektur frontend, state management, dan spesifikasi kontrak RESTful API:\n• GET /api/v1/items -> Mengambil data (Status 200 OK)\n• POST /api/v1/items -> Menyimpan data baru (Status 201 Created)\n• PUT /api/v1/items/:id -> Memperbarui data (Status 200 OK)\n• DELETE /api/v1/items/:id -> Menghapus data (Status 204 No Content)",
@@ -201,19 +338,21 @@ Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format sche
             return sendJSON(res, 200, {
               success: true,
               prd: parsed.prd,
-              tasks: parsed.tasks
+              tasks: parsed.tasks,
+              analyzedLinks: linkSummaries.map(l => ({ url: l.url, title: l.title || l.url, ok: l.ok }))
             });
           }
         } catch {}
       }
 
       // If cloud AI fails or is unavailable, use our domain synthesizer
-      const synthesized = synthesizeContextualPRDAndTasks(idea, answers);
+      const synthesized = synthesizeContextualPRDAndTasks(idea, answers, linkSummaries);
       return sendJSON(res, 200, {
         success: true,
         prd: synthesized.prd,
         tasks: synthesized.tasks,
-        synthesized: true
+        synthesized: true,
+        analyzedLinks: linkSummaries.map(l => ({ url: l.url, title: l.title || l.url, ok: l.ok }))
       });
     } catch (err) {
       return sendJSON(res, 200, {
@@ -276,6 +415,10 @@ const server = http.createServer((req, res) => {
       serverAI: hasKey,
       provider: provider
     });
+  }
+
+  if (req.url === '/api/fetch-link' && req.method === 'POST') {
+    return handleFetchLink(req, res);
   }
 
   if (req.url === '/api/generate' && req.method === 'POST') {

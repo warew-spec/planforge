@@ -30,18 +30,20 @@ export function detectDomain(text) {
   if (/keuangan|uang|anggaran|budget|pengeluaran|pemasukan|catat uang|finansial|dompet/i.test(t)) {
     return 'finance';
   }
-  if (/kursus|belajar|lms|sekolah|edukasi|pelatihan|materi|kelas online/i.test(t)) {
+  if (/kursus|belajar|pembelajaran|e-learning|elearning|lms|sekolah|edukasi|pelatihan|materi|kelas online|kuis|ujian|siswa|mahasiswa|guru|dosen|akademik/i.test(t)) {
     return 'lms_education';
   }
-  if (/klinik|dokter|pasien|rekam medis|obat|apotek|kesehatan/i.test(t)) {
+  if (/klinik|dokter|pasien|rekam medis|obat|apotek|kesehatan|rumah sakit|puskesmas/i.test(t)) {
     return 'clinic';
   }
   return 'general';
 }
 
-export function synthesizeContextualPRDAndTasks(idea, answers = {}) {
+export function synthesizeContextualPRDAndTasks(idea, answers = {}, linkSummaries = []) {
   const cleanIdea = (idea || answers.idea || 'Aplikasi Web Inovatif').trim();
-  const domain = detectDomain(cleanIdea + ' ' + (answers.features || ''));
+  const validLinks = Array.isArray(linkSummaries) ? linkSummaries.filter(l => l && l.ok) : [];
+  const linkTextForDetection = validLinks.map(l => `${l.title || ''} ${l.description || ''} ${l.headings || ''}`).join(' ');
+  const domain = detectDomain(cleanIdea + ' ' + (answers.features || '') + ' ' + linkTextForDetection);
   const tech = answers.tech || 'Next.js 14 (App Router), TypeScript, Tailwind CSS, Supabase / PostgreSQL';
 
   let config;
@@ -365,6 +367,113 @@ export function synthesizeContextualPRDAndTasks(idea, answers = {}) {
 - \`GET /api/workflows/runs/:runId\` - Mengambil detail log eksekusi per node.
 `
     };
+  } else if (domain === 'lms_education') {
+    config = {
+      title: `Platform Pembelajaran Interaktif & LMS (${cleanIdea})`,
+      targetUser: answers.audience || 'Siswa/mahasiswa, peserta pelatihan, pengajar/mentor, dan administrator akademik.',
+      problem: 'Materi pembelajaran sering tersebar di banyak platform, progres belajar sulit dipantau secara terstruktur, dan evaluasi kuis belum terotomatisasi.',
+      phases: [
+        {
+          name: 'Katalog Kursus & Kurikulum Terstruktur',
+          tasks: [
+            { title: 'Halaman Katalog Kelas & Pencarian Materi', desc: 'Tampilan daftar kelas/modul dengan filter kategori, tingkat kesulitan, dan pencarian instan.' },
+            { title: 'Struktur Bab, Sub-Materi & Silabus', desc: 'Hierarki kurikulum berbasis modul dan pelajaran yang mudah dinavigasi peserta.' },
+            { title: 'Pendaftaran Kelas & Akses Materi (Enrollment)', desc: 'Alur bergabung ke kelas serta penyimpanan daftar kelas aktif milik peserta.' }
+          ]
+        },
+        {
+          name: 'Ruang Belajar & Pemutar Konten Interaktif',
+          tasks: [
+            { title: 'Pemutar Video & Pembaca Artikel/Markdown', desc: 'Antarmuka belajar fokus (distraction-free) untuk video pembelajaran, teks materi, dan lampiran PDF.' },
+            { title: 'Catatan Belajar & Bookmark Materi', desc: 'Fitur mencatat poin penting per materi dan menandai bagian yang ingin diulang.' },
+            { title: 'Tandai Materi Selesai & Navigasi Lanjut', desc: 'Tombol "Tandai Selesai" untuk memperbarui progres belajar dan langsung lanjut ke materi berikutnya.' }
+          ]
+        },
+        {
+          name: 'Kuis Interaktif, Tugas & Evaluasi Otomatis',
+          tasks: [
+            { title: 'Mesin Kuis Pilihan Ganda & Isian', desc: 'Pengerjaan kuis dengan timer opsional, navigasi soal, dan penyimpanan jawaban sementara.' },
+            { title: 'Penilaian Otomatis & Pembahasan Jawaban', desc: 'Kalkulasi skor instan setelah submit beserta kunci jawaban dan penjelasan setiap soal.' },
+            { title: 'Pengumpulan Tugas & Umpan Balik Pengajar', desc: 'Form unggah tugas/tautan proyek serta kolom review dan nilai dari pengajar.' }
+          ]
+        },
+        {
+          name: 'Pelacakan Progres Belajar & Sertifikat',
+          tasks: [
+            { title: 'Dashboard Progres & Streak Belajar Peserta', desc: 'Visualisasi persentase kelulusan tiap modul, riwayat kuis, dan target belajar mingguan.' },
+            { title: 'Generator Sertifikat Kelulusan Otomatis', desc: 'Penerbitan sertifikat digital (PDF/gambar) otomatis ketika peserta menuntaskan 100% syarat kelulusan.' }
+          ]
+        },
+        {
+          name: 'Dashboard Pengajar, Diskusi & Manajemen Konten',
+          tasks: [
+            { title: 'CMS Pembuat Materi & Bank Soal Pengajar', desc: 'Editor untuk menambah/mengubah modul, unggah materi, dan menyusun bank soal kuis.' },
+            { title: 'Forum Tanya Jawab & Komentar per Materi', desc: 'Ruang diskusi kontekstual di bawah setiap pelajaran agar peserta bisa bertanya langsung.' },
+            { title: 'Manajemen Peran (Peserta vs Pengajar vs Admin)', desc: 'Pembatasan hak akses pengelolaan kurikulum dan analitik keaktifan peserta.' }
+          ]
+        }
+      ],
+      fr: [
+        { id: 'FR-001', name: 'Pencarian & Pendaftaran Kelas Pembelajaran', actor: 'Peserta Belajar', pre: 'Peserta membuka halaman katalog kelas.', in: 'Kata kunci pencarian, filter kategori, dan klik daftar kelas.', proc: 'Sistem memfilter kurikulum yang sesuai dan mencatat status enrollment peserta.', out: 'Kelas masuk ke dashboard "Belajar Saya" dan materi pertama siap dibuka.', err: 'Tampilkan pesan informatif jika kata kunci tidak ditemukan atau kelas sudah terdaftar.' },
+        { id: 'FR-002', name: 'Penyelesaian Materi & Perhitungan Progres', actor: 'Peserta Belajar', pre: 'Peserta berada di ruang belajar suatu modul.', in: 'Klik tombol "Tandai Materi Selesai".', proc: 'Sistem mencatat completion timestamp pada lesson terkait dan menghitung ulang persentase progres modul.', out: 'Progress bar bertambah secara real-time dan materi berikutnya terbuka.', err: 'Simpan status secara lokal sementara jika koneksi terputus lalu sinkronkan ulang.' },
+        { id: 'FR-003', name: 'Pengerjaan & Penilaian Kuis Otomatis', actor: 'Peserta Belajar', pre: 'Peserta memulai sesi kuis pada suatu bab.', in: 'Pilihan jawaban soal kuis dan klik "Kumpulkan".', proc: 'Sistem mencocokkan jawaban dengan kunci soal, menghitung skor akhir, dan menentukan status lulus/mengulang.', out: 'Skor akhir, status kelulusan, dan pembahasan jawaban langsung tampil.', err: 'Konfirmasi jika masih ada soal yang belum terjawab sebelum submit.' }
+      ],
+      dataModel: `
+- **courses**: \`id\` (UUID, PK), \`title\` (VARCHAR), \`description\` (TEXT), \`level\` (VARCHAR), \`instructor_id\` (UUID), \`is_published\` (BOOLEAN)
+- **lessons**: \`id\` (UUID, PK), \`course_id\` (UUID, FK), \`title\` (VARCHAR), \`content_type\` (VARCHAR), \`body_md\` (TEXT), \`sort_order\` (INT)
+- **enrollments**: \`id\` (UUID, PK), \`user_id\` (UUID), \`course_id\` (UUID, FK), \`progress_pct\` (INT), \`completed_at\` (TIMESTAMPTZ)
+- **quiz_attempts**: \`id\` (UUID, PK), \`user_id\` (UUID), \`lesson_id\` (UUID, FK), \`score\` (INT), \`passed\` (BOOLEAN), \`submitted_at\` (TIMESTAMPTZ)
+`,
+      apis: `
+- \`GET /api/courses?q=&level=\` - Mengambil katalog kelas dan kurikulum pembelajaran.
+- \`POST /api/courses/:id/enroll\` - Mendaftarkan peserta ke dalam kelas tertentu.
+- \`POST /api/lessons/:id/complete\` - Menandai materi selesai dan memperbarui persentase progres belajar.
+- \`POST /api/quizzes/:id/submit\` - Mengirim jawaban kuis dan menerima skor serta pembahasan otomatis.
+`
+    };
+  } else if (domain === 'clinic') {
+    config = {
+      title: `Sistem Informasi Klinik & Rekam Medis (${cleanIdea})`,
+      targetUser: answers.audience || 'Pasien, dokter/tenaga medis, petugas resepsionis, dan apoteker klinik.',
+      problem: 'Pencatatan antrean pasien, riwayat rekam medis, dan penebusan resep masih manual sehingga waktu tunggu lama dan rawan salah baca.',
+      phases: [
+        {
+          name: 'Pendaftaran Pasien & Manajemen Antrean',
+          tasks: [
+            { title: 'Registrasi Pasien Baru & Pencarian Data Pasien', desc: 'Form input identitas pasien lengkap beserta pencarian cepat berdasarkan nama atau nomor rekam medis.' },
+            { title: 'Antrean Poli Real-Time & Pemanggilan Nomor', desc: 'Daftar antrean per poli/dokter dengan status Menunggu, Diperiksa, dan Selesai.' }
+          ]
+        },
+        {
+          name: 'Rekam Medis Elektronik (RME) & Konsultasi',
+          tasks: [
+            { title: 'Form Pemeriksaan SOAP & Tanda Vital', desc: 'Input keluhan, tekanan darah, suhu tubuh, diagnosa dokter, dan catatan tindakan medis.' },
+            { title: 'Riwayat Kunjungan & Alergi Pasien', desc: 'Tampilan kronologis riwayat pemeriksaan sebelumnya serta peringatan alergi obat.' }
+          ]
+        },
+        {
+          name: 'Resep Obat, Farmasi & Jadwal Praktik',
+          tasks: [
+            { title: 'Pembuatan E-Resep & Stok Obat Apotek', desc: 'Input daftar obat, dosis, aturan pakai, dan pengurangan stok obat otomatis saat diserahkan.' },
+            { title: 'Manajemen Jadwal Dokter & Laporan Kunjungan', desc: 'Pengaturan jadwal praktik dokter dan rekapitulasi jumlah kunjungan pasien harian/bulanan.' }
+          ]
+        }
+      ],
+      fr: [
+        { id: 'FR-001', name: 'Pendaftaran & Antrean Pasien', actor: 'Resepsionis', pre: 'Pasien datang mendaftar ke klinik.', in: 'Data pasien dan pilihan poli tujuan.', proc: 'Sistem membuat nomor antrean baru dan menautkan ke jadwal dokter aktif.', out: 'Nomor antrean tampil di daftar tunggu poli.', err: 'Validasi duplikasi NIK/nomor rekam medis.' },
+        { id: 'FR-002', name: 'Pencatatan Rekam Medis & E-Resep', actor: 'Dokter', pre: 'Pasien berstatus "Diperiksa".', in: 'Catatan SOAP, diagnosa, dan daftar obat resep.', proc: 'Sistem menyimpan rekam medis terenkripsi dan mengirim e-resep ke antrean farmasi.', out: 'Status kunjungan selesai dan apotek menerima resep.', err: 'Peringatan otomatis jika pasien memiliki alergi terhadap obat yang dipilih.' }
+      ],
+      dataModel: `
+- **patients**: \`id\` (UUID, PK), \`mr_number\` (VARCHAR, UNIQUE), \`full_name\` (VARCHAR), \`birth_date\` (DATE), \`allergies\` (TEXT)
+- **visits**: \`id\` (UUID, PK), \`patient_id\` (UUID, FK), \`doctor_name\` (VARCHAR), \`queue_no\` (INT), \`status\` (VARCHAR), \`visited_at\` (TIMESTAMPTZ)
+- **medical_records**: \`id\` (UUID, PK), \`visit_id\` (UUID, FK), \`diagnosis\` (TEXT), \`notes\` (TEXT), \`prescription_json\` (JSONB)
+`,
+      apis: `
+- \`GET /api/patients?q=\` - Mencari data pasien dan nomor rekam medis.
+- \`POST /api/visits\` - Mendaftarkan kunjungan baru dan menghasilkan nomor antrean.
+- \`POST /api/visits/:id/record\` - Menyimpan hasil pemeriksaan dokter dan e-resep.
+`
+    };
   } else {
     // General Domain: Dynamically customized to the user's idea
     const words = cleanIdea.split(/\s+/).filter(w => w.length > 2);
@@ -395,7 +504,7 @@ export function synthesizeContextualPRDAndTasks(idea, answers = {}) {
         {
           name: 'Manajemen Data, Riwayat & Arsip',
           tasks: [
-            { title: 'Tabel Riwayat Aktivitas & Log Transaksi', desc: 'Pencatatan rekam jejak setiap aksi pengguna lengkap dengan penanda waktu (timestamp) dan status.' },
+            { title: 'Tabel Riwayat Aktivitas & Log Perubahan', desc: 'Pencatatan rekam jejak setiap aksi pengguna lengkap dengan penanda waktu (timestamp) dan status.' },
             { title: 'Detail Data & Modal Tinjauan (Inspector)', desc: 'Antarmuka modal untuk memeriksa detail riwayat data secara lengkap dan opsi koreksi data.' },
             { title: 'Pemberitahuan & Notifikasi Aksi Selesai', desc: 'Sistem toast dan alert status untuk memberitahu keberhasilan atau kegagalan aksi pengguna.' }
           ]
@@ -450,6 +559,10 @@ export function synthesizeContextualPRDAndTasks(idea, answers = {}) {
 
   const isRetail = domain === 'retail_pos';
 
+  const linkContextBlock = validLinks.length > 0
+    ? `\n\n**Referensi Link yang Dianalisis:**\n${validLinks.map(l => `- [${l.title || l.url}](${l.url})${l.description ? `: ${l.description}` : ''}`).join('\n')}`
+    : '';
+
   // Construct 7-section PRD (PlanForge standard)
   const prd = {
     '1. Overview':
@@ -460,7 +573,7 @@ ${config.title}
 ${config.problem}
 
 **Target Pengguna Utama:**
-${config.targetUser}
+${config.targetUser}${linkContextBlock}
 
 **User Persona:**
 - **Peran:** Pengguna operasional harian, tim teknis, dan pengambil keputusan.
@@ -473,9 +586,9 @@ ${config.phases.flatMap(p => p.tasks.map(t => `• ${t.title}: ${t.desc}`)).join
 
 Non-fungsional:
 • Antarmuka responsif dan cepat diakses dari browser desktop maupun tablet.
-• Perhitungan total dan validasi data akurat (menghindari kesalahan pembulatan).
+• Validasi data input dan konsistensi state akurat di setiap alur sistem.
 • Seluruh input pengguna disanitasi ketat dari potensi injeksi data.
-• Data transaksi tersimpan aman dan terenkripsi.
+• Seluruh data pengguna dan entitas sistem tersimpan aman dan terenkripsi.
 • Waktu respons aksi operasional utama di bawah 200 milidetik.
 • First Contentful Paint (FCP) di bawah 1.2 detik.
 
