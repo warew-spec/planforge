@@ -418,8 +418,8 @@ Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format sche
 
       if (geminiKey) {
         const candidateModels = [
-          'gemini-2.5-flash',
           'gemini-flash-lite-latest',
+          'gemini-2.5-flash',
           'gemini-pro-latest'
         ];
         const fullGeminiPrompt = `${systemRolePrompt}\n\n${prompt}`;
