@@ -518,7 +518,7 @@ ${domainDirective}${linkPromptSection}
 
 PANDUAN MUTLAK:
 1. SINKRONISASI KONTEKS & PENGUASAAN MATERI: Seluruh isi PRD dan Task List HARUS 100% menguasai domain "${mlAnalysis.domain}" dan konteks spesifik dari ide & link referensi. Contoh: jika domain "lms_education" (website pembelajaran), jabarkan silabus/kurikulum, modul video/artikel, latihan soal/kuis, rubrik evaluasi, pelacakan progres belajar, forum diskusi, dan sertifikat — JANGAN ada kata transaksi, rekapitulasi kas, atau checkout kecuali diminta eksplisit.
-2. MODUL FITUR & TASKS: Wajib membagi sistem ke dalam 5 sampai 7 modul fitur ("Fase 1: ...", "Fase 2: ...", dst.). Setiap modul WAJIB memiliki 3 sampai 4 sub-task teknis yang spesifik dan konkret (bukan kalimat copy-paste dari ide pengguna).
+2. MODUL FITUR & TASKS: Wajib membagi sistem ke dalam 5 sampai 6 modul fitur ("Fase 1: ...", "Fase 2: ...", dst.). Setiap modul WAJIB memiliki 3 sub-task teknis yang spesifik dan konkret, sehingga array "tasks" WAJIB berisi MINIMAL 15 item! Jangan hanya membuat 1 task per fase.
 3. KELENGKAPAN PRD:
    - 1. Overview: Visi produk, masalah yang diselesaikan, persona pengguna spesifik, dan nilai tambah utama.
    - 2. Requirements: Kebutuhan fungsional spesifik domain (FR-001..N), kebutuhan non-fungsional yang relevan dengan domain, dan batasan MVP.
@@ -553,6 +553,10 @@ Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format sche
 
       const aiResult = await callCloudAI(`${systemRolePrompt}\n\n${prompt}`, 24000);
       if (aiResult && aiResult.parsed) {
+        const bp = retrieveDomainBlueprint(mlAnalysis);
+        if (aiResult.parsed.prd && !/erDiagram/i.test(String(aiResult.parsed.prd['6. Database Schema'] || ''))) {
+          aiResult.parsed.prd['6. Database Schema'] = `${aiResult.parsed.prd['6. Database Schema'] || ''}\n\nDiagram ERD (Mermaid):\n\`\`\`mermaid\n${bp.mermaidErd}\n\`\`\``.trim();
+        }
         const qualityReport = evaluatePRDQuality(aiResult.parsed.prd, aiResult.parsed.tasks, idea || answers.idea || '');
         return sendJSON(res, 200, {
           success: true,
