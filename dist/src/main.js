@@ -186,7 +186,7 @@ function getDefaultState() {
     aiConfig: {
       provider: 'gemini', // 'gemini' | 'openai' | 'groq'
       apiKey: '',
-      model: 'gemini-1.5-flash'
+      model: 'gemini-3.5-flash-lite'
     }
   };
 }
@@ -586,11 +586,12 @@ Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format sche
   try {
     let rawText = '';
     if (provider === 'gemini') {
-      const candidateModels = [
+      const candidateModels = Array.from(new Set([
         model,
+        'gemini-3.5-flash-lite',
         'gemini-flash-lite-latest',
-        'gemini-pro-latest'
-      ].filter(Boolean);
+        'gemini-3.1-flash-lite'
+      ].filter(Boolean)));
 
       for (const targetModel of candidateModels) {
         try {
@@ -602,15 +603,19 @@ Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format sche
             body: JSON.stringify({
               contents: [{ parts: [{ text: prompt }] }],
               generationConfig: {
-                temperature: 0.7,
+                temperature: 0.65,
+                maxOutputTokens: 8192,
                 responseMimeType: 'application/json'
               }
             })
           });
           if (res.ok) {
             const data = await res.json();
-            rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-            if (rawText && rawText.trim().startsWith('{')) break;
+            const parts = data.candidates?.[0]?.content?.parts || [];
+            rawText =
+              parts.filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('\n') ||
+              parts.map(p => p.text || '').join('\n');
+            if (rawText && rawText.trim().includes('{')) break;
           }
         } catch {}
       }
@@ -2266,7 +2271,7 @@ function renderModal() {
                 id="aiModel"
                 type="text"
                 class="form-input"
-                value="${esc(model || (provider === 'gemini' ? 'gemini-1.5-flash' : provider === 'groq' ? 'llama-3.3-70b-versatile' : 'gpt-4o-mini'))}"
+                value="${esc(model || (provider === 'gemini' ? 'gemini-3.5-flash-lite' : provider === 'groq' ? 'llama-3.3-70b-versatile' : 'gpt-4o-mini'))}"
               />
             </div>
           </div>
@@ -2804,7 +2809,7 @@ window.__app = {
   updateAIProvider(provider) {
     state.aiConfig.provider = provider;
     if (provider === 'gemini') {
-      state.aiConfig.model = 'gemini-1.5-flash';
+      state.aiConfig.model = 'gemini-3.5-flash-lite';
     } else if (provider === 'groq') {
       state.aiConfig.model = 'llama-3.3-70b-versatile';
     } else {

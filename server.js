@@ -355,14 +355,13 @@ async function callCloudAI(promptText, timeoutMs = 22000) {
   const groqKey = (process.env.GROQ_API_KEY || '').trim();
   const openAiKey = (process.env.OPENAI_API_KEY || '').trim();
 
+  let lastError = '';
   if (geminiKey) {
     const candidateModels = [
-      'gemini-2.5-flash',
-      'gemini-2.0-flash',
+      'gemini-3.5-flash-lite',
       'gemini-flash-lite-latest',
-      'gemini-pro-latest'
+      'gemini-3.1-flash-lite'
     ];
-    let lastError = '';
     for (const targetModel of candidateModels) {
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${geminiKey}`;
@@ -381,7 +380,10 @@ async function callCloudAI(promptText, timeoutMs = 22000) {
         });
         if (aiRes.ok) {
           const data = await aiRes.json();
-          const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const parts = data.candidates?.[0]?.content?.parts || [];
+          const rawText =
+            parts.filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('\n') ||
+            parts.map(p => p.text || '').join('\n');
           const parsed = extractJsonObject(rawText);
           if (parsed && parsed.prd && Array.isArray(parsed.tasks) && parsed.tasks.length > 0) {
             return { parsed, model: targetModel };
@@ -450,7 +452,7 @@ async function callCloudAI(promptText, timeoutMs = 22000) {
     } catch {}
   }
 
-  return null;
+  return { parsed: null, error: lastError || 'No cloud AI key configured' };
 }
 
 async function handleGenerate(req, res) {
@@ -490,12 +492,19 @@ Aturan keras:
 2. DILARANG COPY-PASTE MENTAH: Jangan hanya mengulang atau menyalin mentah kalimat input pengguna. Terjemahkan ide singkat pengguna menjadi spesifikasi teknis yang matang, konkret, dan siap dieksekusi tim engineering.
 3. ZERO CROSS-DOMAIN LEAK: Jangan pernah memasukkan istilah transaksi, kasir, pembayaran, atau rekapitulasi keuangan kecuali topik/ide/link pengguna memang tentang perdagangan, POS, e-commerce, atau keuangan.`;
 
+const domainDirective =
+  mlAnalysis.domain !== 'general' && mlAnalysis.confidence >= 0.14
+    ? retrieveDomainBlueprint(mlAnalysis).promptGuidance
+    : `UNIVERSAL CUSTOM-SYSTEM ARCHITECT DIRECTIVE:
+- Topik ini adalah sistem kustom/spesifik di luar template standar ("${idea || answers.idea}").
+- Rancang arsitektur, entitas database relasional (sertakan blok \`\`\`mermaid\nerDiagram\n...\n\`\`\` di bagian 6. Database Schema), endpoint RESTful API spesifik domain, keamanan, serta 5 sampai 6 fase implementasi yang 100% orisinal dan langsung menjawab kebutuhan spesifik dari ide & link referensi pengguna — JANGAN memaksakan pola dari domain lain.`;
+
       const prompt = `Tugas Anda adalah merumuskan PRD (Product Requirements Document) komprehensif dan Task List siap garap untuk AI Coding Agent (Cursor, Windsurf, Claude Code) dalam bahasa Indonesia.
 
 DATA INPUT PENGGUNA:
 Ide Produk: ${idea || answers.idea}
 Target Pengguna: ${answers.audience || 'Pengguna spesifik yang relevan dengan domain produk ini'}
-Fitur yang Diinginkan: ${answers.features || 'Rancang 5-7 modul fitur esensial yang wajib ada untuk produk ini'}
+Fitur yang Diinginkan: ${answers.features || 'Rancang 5-6 modul fitur esensial yang wajib ada untuk produk ini'}
 Tech Stack: ${answers.tech || 'Modern Web Stack (Next.js/React, Tailwind CSS, Supabase)'}
 Batasan: ${answers.constraints || 'MVP selesai dalam 1-2 minggu'}
 
@@ -505,7 +514,7 @@ HASIL KLASIFIKASI SEMANTIK (ML TF-IDF + Cosine Similarity):
 - Kapabilitas Lintas-Fitur Terdeteksi: ${(mlAnalysis.capabilities || []).join(', ') || 'standar'}
 - Kata Kunci Inti: ${mlAnalysis.topKeywords.join(', ') || '-'}
 
-${retrieveDomainBlueprint(mlAnalysis).promptGuidance}${linkPromptSection}
+${domainDirective}${linkPromptSection}
 
 PANDUAN MUTLAK:
 1. SINKRONISASI KONTEKS & PENGUASAAN MATERI: Seluruh isi PRD dan Task List HARUS 100% menguasai domain "${mlAnalysis.domain}" dan konteks spesifik dari ide & link referensi. Contoh: jika domain "lms_education" (website pembelajaran), jabarkan silabus/kurikulum, modul video/artikel, latihan soal/kuis, rubrik evaluasi, pelacakan progres belajar, forum diskusi, dan sertifikat — JANGAN ada kata transaksi, rekapitulasi kas, atau checkout kecuali diminta eksplisit.
@@ -565,6 +574,7 @@ Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format sche
         prd: synthesized.prd,
         tasks: synthesized.tasks,
         synthesized: true,
+        aiFallbackReason: aiResult?.error || 'unknown',
         engine: 'ml-rag-architect',
         qualityReport,
         mlAnalysis,

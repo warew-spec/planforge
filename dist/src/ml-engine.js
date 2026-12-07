@@ -175,10 +175,10 @@ export function classifyIntentML(text) {
   const top = ranked[0] || { domain: 'general', score: 0 };
   const second = ranked[1] || { domain: 'general', score: 0 };
 
-  let bestDomain = top.score >= 0.045 ? top.domain : 'general';
+  let bestDomain = top.score >= 0.11 ? top.domain : 'general';
   let secondaryDomain =
     bestDomain !== 'general' &&
-    second.score >= 0.045 &&
+    second.score >= 0.09 &&
     second.score >= 0.45 * top.score
       ? second.domain
       : null;
