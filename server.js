@@ -329,6 +329,120 @@ async function handleFetchLink(req, res) {
   });
 }
 
+function extractJsonObject(rawText) {
+  if (!rawText || typeof rawText !== 'string') return null;
+  const cleaned = rawText.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+async function callCloudAI(promptText, timeoutMs = 22000) {
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const groqKey = (process.env.GROQ_API_KEY || '').trim();
+  const openAiKey = (process.env.OPENAI_API_KEY || '').trim();
+
+  if (geminiKey) {
+    const candidateModels = [
+      'gemini-flash-lite-latest',
+      'gemini-2.5-flash',
+      'gemini-pro-latest'
+    ];
+    for (const targetModel of candidateModels) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${geminiKey}`;
+        const aiRes = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(timeoutMs),
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: promptText }] }],
+            generationConfig: {
+              temperature: 0.65,
+              responseMimeType: 'application/json'
+            }
+          })
+        });
+        if (aiRes.ok) {
+          const data = await aiRes.json();
+          const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const parsed = extractJsonObject(rawText);
+          if (parsed && parsed.prd && Array.isArray(parsed.tasks) && parsed.tasks.length > 0) {
+            return { parsed, model: targetModel };
+          }
+        }
+      } catch (e) {
+        console.warn(`Model ${targetModel} notice:`, e.message);
+      }
+    }
+  }
+
+  if (groqKey) {
+    try {
+      const aiRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${groqKey}`
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify({
+          model: 'llama-3.3-70b-versatile',
+          messages: [{ role: 'user', content: promptText }],
+          temperature: 0.65,
+          response_format: { type: 'json_object' }
+        })
+      });
+      if (aiRes.ok) {
+        const data = await aiRes.json();
+        const parsed = extractJsonObject(data.choices?.[0]?.message?.content || '');
+        if (parsed && parsed.prd && Array.isArray(parsed.tasks) && parsed.tasks.length > 0) {
+          return { parsed, model: 'groq-llama-3.3-70b' };
+        }
+      }
+    } catch {}
+  }
+
+  if (openAiKey) {
+    try {
+      const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${openAiKey}`
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: promptText }],
+          temperature: 0.65,
+          response_format: { type: 'json_object' }
+        })
+      });
+      if (aiRes.ok) {
+        const data = await aiRes.json();
+        const parsed = extractJsonObject(data.choices?.[0]?.message?.content || '');
+        if (parsed && parsed.prd && Array.isArray(parsed.tasks) && parsed.tasks.length > 0) {
+          return { parsed, model: 'gpt-4o-mini' };
+        }
+      }
+    } catch {}
+  }
+
+  return null;
+}
+
 async function handleGenerate(req, res) {
   let body = '';
   req.on('data', chunk => {
@@ -376,7 +490,9 @@ Tech Stack: ${answers.tech || 'Modern Web Stack (Next.js/React, Tailwind CSS, Su
 Batasan: ${answers.constraints || 'MVP selesai dalam 1-2 minggu'}
 
 HASIL KLASIFIKASI SEMANTIK (ML TF-IDF + Cosine Similarity):
-- Domain Terdeteksi: ${mlAnalysis.domain} (confidence: ${mlAnalysis.confidence})
+- Domain Utama: ${mlAnalysis.domain} (confidence: ${mlAnalysis.confidence})
+- Domain Sekunder (Hybrid): ${mlAnalysis.secondaryDomain || 'tidak ada'}
+- Kapabilitas Lintas-Fitur Terdeteksi: ${(mlAnalysis.capabilities || []).join(', ') || 'standar'}
 - Kata Kunci Inti: ${mlAnalysis.topKeywords.join(', ') || '-'}${linkPromptSection}
 
 PANDUAN MUTLAK:
@@ -414,93 +530,16 @@ Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format sche
   ]
 }`;
 
-      let rawText = '';
-
-      if (geminiKey) {
-        const candidateModels = [
-          'gemini-flash-lite-latest',
-          'gemini-2.5-flash',
-          'gemini-pro-latest'
-        ];
-        const fullGeminiPrompt = `${systemRolePrompt}\n\n${prompt}`;
-        for (const targetModel of candidateModels) {
-          try {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${geminiKey}`;
-            const aiRes = await fetch(url, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              signal: AbortSignal.timeout(22000),
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: fullGeminiPrompt }] }],
-                generationConfig: {
-                  temperature: 0.65,
-                  responseMimeType: 'application/json'
-                }
-              })
-            });
-
-            if (aiRes.ok) {
-              const data = await aiRes.json();
-              rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-              if (rawText && rawText.trim().startsWith('{')) {
-                break;
-              }
-            }
-          } catch (e) {
-            console.warn(`Model ${targetModel} notice:`, e.message);
-          }
-        }
-      } else if (groqKey) {
-        const aiRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${groqKey}`
-          },
-          body: JSON.stringify({
-            model: 'llama-3.3-70b-versatile',
-            messages: [{ role: 'user', content: prompt }],
-            temperature: 0.7,
-            response_format: { type: 'json_object' }
-          })
+      const aiResult = await callCloudAI(`${systemRolePrompt}\n\n${prompt}`, 22000);
+      if (aiResult && aiResult.parsed) {
+        return sendJSON(res, 200, {
+          success: true,
+          prd: aiResult.parsed.prd,
+          tasks: aiResult.parsed.tasks,
+          model: aiResult.model,
+          mlAnalysis,
+          analyzedLinks: linkSummaries.map(l => ({ url: l.url, title: l.title || l.url, ok: l.ok, source: l.source || 'direct' }))
         });
-        if (aiRes.ok) {
-          const data = await aiRes.json();
-          rawText = data.choices?.[0]?.message?.content || '';
-        }
-      } else if (openAiKey) {
-        const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${openAiKey}`
-          },
-          body: JSON.stringify({
-            model: 'gpt-4o-mini',
-            messages: [{ role: 'user', content: prompt }],
-            temperature: 0.7,
-            response_format: { type: 'json_object' }
-          })
-        });
-        if (aiRes.ok) {
-          const data = await aiRes.json();
-          rawText = data.choices?.[0]?.message?.content || '';
-        }
-      }
-
-      if (rawText) {
-        try {
-          const cleanJson = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
-          const parsed = JSON.parse(cleanJson);
-          if (parsed.prd && Array.isArray(parsed.tasks) && parsed.tasks.length > 0) {
-            return sendJSON(res, 200, {
-              success: true,
-              prd: parsed.prd,
-              tasks: parsed.tasks,
-              analyzedLinks: linkSummaries.map(l => ({ url: l.url, title: l.title || l.url, ok: l.ok }))
-            });
-          }
-        } catch {}
       }
 
       // If cloud AI fails or is unavailable, use our ML-powered domain synthesizer
@@ -511,12 +550,124 @@ Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format sche
         tasks: synthesized.tasks,
         synthesized: true,
         mlAnalysis,
-        analyzedLinks: linkSummaries.map(l => ({ url: l.url, title: l.title || l.url, ok: l.ok }))
+        analyzedLinks: linkSummaries.map(l => ({ url: l.url, title: l.title || l.url, ok: l.ok, source: l.source || 'direct' }))
       });
     } catch (err) {
       return sendJSON(res, 200, {
         success: false,
         error: err.message || 'Gagal memproses permintaan AI di server.'
+      });
+    }
+  });
+}
+
+async function handleRefine(req, res) {
+  let body = '';
+  req.on('data', chunk => {
+    body += chunk;
+    if (body.length > 2e6) req.destroy();
+  });
+  req.on('end', async () => {
+    try {
+      const payload = JSON.parse(body || '{}');
+      const idea = payload.idea || '';
+      const instruction = (payload.instruction || '').trim();
+      const currentPrd = payload.currentPrd || {};
+      const currentTasks = Array.isArray(payload.currentTasks) ? payload.currentTasks : [];
+      const referenceUrl = payload.referenceUrl || '';
+
+      if (!instruction) {
+        return sendJSON(res, 200, { success: false, error: 'Instruksi penyempurnaan tidak boleh kosong.' });
+      }
+
+      const linkSummaries = await collectAndFetchLinks([referenceUrl, instruction]);
+      const validLinks = linkSummaries.filter(l => l.ok);
+      const linkText = validLinks.map(l => `${l.title || ''} ${l.description || ''} ${l.headings || ''} ${(l.features || []).join(' ')}`).join(' ');
+      const mlAnalysis = classifyIntentML(`${idea} ${instruction} ${instruction} ${linkText}`);
+
+      const linkPromptSection = validLinks.length > 0
+        ? `\n\nKONTEKS LINK REFERENSI TAMBAHAN:\n${validLinks.map((l, idx) =>
+            `[Link ${idx + 1}] ${l.url}\n- Judul: ${l.title}\n- Deskripsi: ${l.description || '-'}\n- Heading: ${l.headings || '-'}\n- Fitur: ${(l.features || []).slice(0, 8).join(' | ') || '-'}\n- Ringkasan: ${(l.excerpt || '').slice(0, 1400)}`
+          ).join('\n\n')}`
+        : '';
+
+      const compactPrd = {};
+      for (const [k, v] of Object.entries(currentPrd)) {
+        compactPrd[k] = String(v || '').slice(0, 1200);
+      }
+      const compactTasks = currentTasks.slice(0, 30).map(t => ({
+        id: t.id,
+        phase: t.phase,
+        title: t.title,
+        desc: String(t.desc || '').slice(0, 180),
+        status: t.status || 'todo',
+        completed: Boolean(t.completed)
+      }));
+
+      const refinePrompt = `Anda adalah Principal Product Architect & Domain Expert.
+Tugas Anda: SEMPURNAKAN dokumen PRD dan Task List yang sudah ada berdasarkan instruksi terbaru dari pengguna, sambil tetap mempertahankan struktur & konten bagus yang sudah ada.
+
+IDE PROYEK: ${idea || 'Aplikasi Web'}
+INSTRUKSI PENYEMPURNAAN PENGGUNA: "${instruction}"
+ANALISIS ML: Domain=${mlAnalysis.domain}, Secondary=${mlAnalysis.secondaryDomain || '-'}, Kapabilitas=${(mlAnalysis.capabilities || []).join(', ') || '-'}${linkPromptSection}
+
+PRD SAAT INI (JSON):
+${JSON.stringify(compactPrd)}
+
+TASKS SAAT INI (JSON):
+${JSON.stringify(compactTasks)}
+
+ATURAN KETAT:
+1. Integrasikan instruksi pengguna secara mendalam ke bagian PRD yang relevan (1. Overview, 2. Requirements, 3. Core Features, 4. User Flow, 5. Architecture, 6. Database Schema, 7. Tech Stack) dan perbarui/tambahkan tasks baru bila diperlukan.
+2. Jangan menyalin mentah kalimat instruksi; jabarkan menjadi spesifikasi teknis, endpoint API, skema DB, dan task engineering yang konkret.
+3. Balas HANYA dalam format JSON murni: { "prd": { "1. Overview": ..., "2. Requirements": ..., "3. Core Features": ..., "4. User Flow": ..., "5. Architecture": ..., "6. Database Schema": ..., "7. Tech Stack": ... }, "tasks": [ ... ] }.`;
+
+      const aiResult = await callCloudAI(refinePrompt, 22000);
+      if (aiResult && aiResult.parsed) {
+        return sendJSON(res, 200, {
+          success: true,
+          prd: aiResult.parsed.prd,
+          tasks: aiResult.parsed.tasks,
+          refinedBy: aiResult.model,
+          mlAnalysis,
+          analyzedLinks: linkSummaries.map(l => ({ url: l.url, title: l.title || l.url, ok: l.ok }))
+        });
+      }
+
+      const updatedPrd = { ...currentPrd };
+      const extraDetails = validLinks.length > 0
+        ? `\n\n**Referensi Tambahan:**\n${validLinks.map(l => `- [${l.title || l.url}](${l.url}): ${(l.features || []).slice(0, 4).join(', ') || l.description || l.headings}`).join('\n')}`
+        : '';
+      const capNotes = mlAnalysis.capabilities.length > 0
+        ? `\n• Kapabilitas Terdeteksi: ${mlAnalysis.capabilities.join(', ')}`
+        : '';
+      updatedPrd['2. Requirements'] = `${updatedPrd['2. Requirements'] || ''}\n\n**Penyempurnaan Tambahan:**\n• ${instruction}${capNotes}${extraDetails}`.trim();
+
+      const updatedTasks = [...currentTasks];
+      const nextIdx = updatedTasks.length + 1;
+      const synthExtra = synthesizeContextualPRDAndTasks(`${idea} ${instruction}`, { idea: `${idea} ${instruction}` }, linkSummaries);
+      const existingTitles = new Set(updatedTasks.map(t => (t.title || '').toLowerCase()));
+      const newTasks = synthExtra.tasks.filter(t => !existingTitles.has((t.title || '').toLowerCase())).slice(0, 4);
+      newTasks.forEach((nt, i) => {
+        updatedTasks.push({
+          ...nt,
+          id: `t-${nextIdx + i}`,
+          phase: nt.phase || 'Fase Tambahan: Penyempurnaan Fitur'
+        });
+      });
+
+      return sendJSON(res, 200, {
+        success: true,
+        prd: updatedPrd,
+        tasks: updatedTasks,
+        refinedBy: 'ml-local',
+        mlAnalysis,
+        analyzedLinks: linkSummaries.map(l => ({ url: l.url, title: l.title || l.url, ok: l.ok }))
+      });
+    } catch (err) {
+      return sendJSON(res, 200, {
+        success: false,
+        error: err.message || 'Gagal menyempurnakan PRD.'
       });
     }
   });
@@ -582,6 +733,10 @@ const server = http.createServer((req, res) => {
 
   if (req.url === '/api/generate' && req.method === 'POST') {
     return handleGenerate(req, res);
+  }
+
+  if (req.url === '/api/refine' && req.method === 'POST') {
+    return handleRefine(req, res);
   }
 
   serveStatic(req, res);

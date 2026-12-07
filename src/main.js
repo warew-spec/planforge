@@ -1084,7 +1084,37 @@ function renderHome() {
             placeholder="Link referensi web (opsional, misal: https://contoh.com — AI akan membaca isi link ini)"
             value="${esc(proj.referenceUrl || '')}"
           />
+          <button
+            type="button"
+            class="btn-check-link"
+            onclick="window.__app.inspectReferenceLink()"
+            ${state.isCheckingLink ? 'disabled' : ''}
+          >
+            ${state.isCheckingLink ? 'Membaca...' : '🔍 Cek Link'}
+          </button>
         </div>
+
+        ${state.linkPreview ? `
+          <div class="link-preview-card">
+            <div class="link-preview-header">
+              <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                <span class="link-preview-badge">${esc((state.linkPreview.source || 'direct').toUpperCase())}</span>
+                <strong class="link-preview-title">${esc(state.linkPreview.title || state.linkPreview.url)}</strong>
+              </div>
+              <button type="button" class="link-preview-close" onclick="window.__app.clearLinkPreview()" title="Tutup pratinjau">×</button>
+            </div>
+            ${state.linkPreview.description || state.linkPreview.headings ? `
+              <p class="link-preview-desc">
+                ${esc((state.linkPreview.description || state.linkPreview.headings || '').slice(0, 200))}
+              </p>
+            ` : ''}
+            ${Array.isArray(state.linkPreview.features) && state.linkPreview.features.length > 0 ? `
+              <div class="link-preview-tags">
+                ${state.linkPreview.features.slice(0, 4).map(f => `<span class="link-preview-tag">${esc(f.slice(0, 48))}</span>`).join('')}
+              </div>
+            ` : ''}
+          </div>
+        ` : ''}
 
         <div class="quick-box-footer">
           <div class="quick-templates">
@@ -1617,6 +1647,38 @@ function renderPRDTab(proj) {
       <!-- 3. Reader Pane -->
       <main class="prd-reader-pane" id="prdReaderPane">
         <div class="prd-reader-inner">
+          <div class="prd-ai-refine-bar">
+            <div class="prd-refine-row">
+              <input
+                id="prdRefineInput"
+                type="text"
+                class="prd-refine-input"
+                placeholder="Instruksikan AI untuk menyempurnakan PRD ini... (misal: Tambahkan fitur gamifikasi & leaderboard, atau tempel link referensi baru)"
+                onkeydown="if(event.key === 'Enter') window.__app.refinePrdWithAI()"
+                ${state.isRefining ? 'disabled' : ''}
+              />
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                onclick="window.__app.refinePrdWithAI()"
+                ${state.isRefining ? 'disabled' : ''}
+              >
+                ${state.isRefining ? 'Menyempurnakan...' : '✨ Sempurnakan dengan AI'}
+              </button>
+            </div>
+            <div class="prd-refine-chips">
+              <button type="button" class="prd-refine-chip" onclick="window.__app.refinePrdWithAI('Perdalam detail arsitektur teknis, skema database relasional, dan spesifikasi endpoint API')">
+                + Perdalam Detail Teknis & API
+              </button>
+              <button type="button" class="prd-refine-chip" onclick="window.__app.refinePrdWithAI('Tambahkan fitur gamifikasi, sistem poin XP, lencana pencapaian, dan leaderboard')">
+                + Tambah Fitur Gamifikasi
+              </button>
+              <button type="button" class="prd-refine-chip" onclick="window.__app.refinePrdWithAI('Perkuat aspek keamanan, validasi input, penanganan error, dan edge cases')">
+                + Perkuat Keamanan & Edge Cases
+              </button>
+            </div>
+          </div>
+
           ${renderEditablePrdSection('prd-sec-1', '1. Overview', 'overview', norm.overview)}
           ${renderEditablePrdSection('prd-sec-2', '2. Requirements', 'requirements', norm.requirements)}
 
@@ -3140,6 +3202,94 @@ window.__app = {
 
   copyAIPrompt() {
     copyText(getAIAgentPrompt(), 'Prompt AI Coding Agent disalin ke clipboard!');
+  },
+
+  async inspectReferenceLink() {
+    const inputEl = document.getElementById('quickRefUrlInput');
+    const url = (inputEl ? inputEl.value : (getActiveProject().referenceUrl || '')).trim();
+    if (!url || !/^https?:\/\//i.test(url)) {
+      showToast('Masukkan URL valid yang diawali http:// atau https://');
+      return;
+    }
+    state.isCheckingLink = true;
+    render();
+    try {
+      const res = await fetch('/api/fetch-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const found = (data.links || []).find(l => l.ok);
+        if (found) {
+          state.linkPreview = found;
+          showToast(`Link terbaca (${found.source || 'direct'}): ${found.title || found.url}`);
+        } else {
+          state.linkPreview = null;
+          showToast('Link tidak dapat diakses atau diblokir oleh situs tujuan.');
+        }
+      } else {
+        showToast('Gagal menghubungi server pembaca link.');
+      }
+    } catch {
+      showToast('Koneksi ke server pembaca link gagal.');
+    } finally {
+      state.isCheckingLink = false;
+      render();
+    }
+  },
+
+  clearLinkPreview() {
+    state.linkPreview = null;
+    render();
+  },
+
+  async refinePrdWithAI(presetInstruction) {
+    const inputEl = document.getElementById('prdRefineInput');
+    const instruction = (presetInstruction || (inputEl ? inputEl.value : '')).trim();
+    if (!instruction) {
+      showToast('Tulis instruksi penyempurnaan terlebih dahulu.');
+      return;
+    }
+    const proj = getActiveProject();
+    state.isRefining = true;
+    render();
+    try {
+      const res = await fetch('/api/refine', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idea: proj.ideaInput || proj.answers?.idea || proj.name,
+          currentPrd: proj.prd || {},
+          currentTasks: proj.tasks || [],
+          instruction,
+          referenceUrl: proj.referenceUrl || ''
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.success && data.prd) {
+          proj.prd = data.prd;
+          proj.prdOverrides = {};
+          if (Array.isArray(data.tasks) && data.tasks.length > 0) {
+            proj.tasks = data.tasks.map(normalizeTask);
+          }
+          proj.updatedAt = new Date().toISOString();
+          saveState();
+          showToast('PRD & Task List berhasil disempurnakan!');
+        } else {
+          showToast(data?.error || 'Gagal menyempurnakan PRD.');
+        }
+      } else {
+        showToast('Server gagal memproses penyempurnaan PRD.');
+      }
+    } catch {
+      showToast('Koneksi ke server AI terputus.');
+    } finally {
+      state.isRefining = false;
+      render();
+    }
   },
 
   downloadMarkdown() {

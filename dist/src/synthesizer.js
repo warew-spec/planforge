@@ -570,6 +570,40 @@ export function synthesizeContextualPRDAndTasks(idea, answers = {}, linkSummarie
     };
   }
 
+  // Append ML-detected cross-cutting capability phases if not already covered
+  const caps = Array.isArray(mlResult.capabilities) ? mlResult.capabilities : [];
+  const existingPhaseText = config.phases.map(p => `${p.name} ${p.tasks.map(t => t.title).join(' ')}`).join(' ').toLowerCase();
+
+  if (caps.includes('gamification') && !/gamifikasi|leaderboard/i.test(existingPhaseText)) {
+    config.phases.push({
+      name: 'Gamifikasi, Poin & Leaderboard',
+      tasks: [
+        { title: 'Sistem Poin XP & Lencana Pencapaian', desc: 'Pemberian poin otomatis dan badge pencapaian saat pengguna menyelesaikan target atau aktivitas utama.' },
+        { title: 'Papan Peringkat (Leaderboard) & Streak Harian', desc: 'Visualisasi peringkat pengguna teratas dan pelacak konsistensi aktivitas harian.' }
+      ]
+    });
+  }
+
+  if (caps.includes('ai_assistant') && !/asisten ai|rekomendasi cerdas|chatbot|llm/i.test(existingPhaseText)) {
+    config.phases.push({
+      name: 'Asisten AI & Rekomendasi Cerdas',
+      tasks: [
+        { title: 'Panel Asisten AI Kontekstual', desc: 'Integrasi endpoint AI untuk menjawab pertanyaan, merangkum konten, atau memberi saran adaptif.' },
+        { title: 'Mesin Rekomendasi Personalisasi', desc: 'Penyaringan dan rekomendasi item/materi berikutnya berdasarkan riwayat aktivitas pengguna.' }
+      ]
+    });
+  }
+
+  if (caps.includes('realtime') && !/real-time|realtime|websocket|kolaborasi/i.test(existingPhaseText)) {
+    config.phases.push({
+      name: 'Kolaborasi & Sinkronisasi Real-Time',
+      tasks: [
+        { title: 'Kanal Update Live (WebSocket / SSE)', desc: 'Pembaruan status dan data secara langsung tanpa perlu muat ulang halaman.' },
+        { title: 'Notifikasi Instan & Indikator Aktivitas', desc: 'Tampilan badge notifikasi langsung saat ada pembaruan atau interaksi pengguna lain.' }
+      ]
+    });
+  }
+
   // If reference links provided concrete headings/features, add a dedicated Reference-Inspired Module
   if (validLinks.length > 0) {
     const linkPoints = validLinks

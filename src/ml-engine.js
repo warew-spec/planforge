@@ -131,35 +131,64 @@ export function extractTopKeywords(text, limit = 6) {
     .map(([word]) => word);
 }
 
+const CAPABILITY_PATTERNS = {
+  auth: /\b(login|register|daftar akun|akun|oauth|sso|role|hak akses|rbac)\b/i,
+  realtime: /\b(realtime|real-time|live|websocket|chat|notifikasi langsung)\b/i,
+  payment: /\b(bayar|pembayaran|langganan|subscription|qris|midtrans|stripe|checkout|invoice|harga)\b/i,
+  ai_assistant: /\b(ai|kecerdasan buatan|chatbot|llm|rekomendasi|otomatis|generate|analisis cerdas)\b/i,
+  gamification: /\b(gamifikasi|poin|badge|lencana|leaderboard|peringkat|streak|level|xp)\b/i,
+  file_upload: /\b(upload|unggah|pdf|video|gambar|dokumen|lampiran|media|streaming)\b/i,
+  analytics: /\b(analitik|grafik|statistik|chart|metrik|dashboard|laporan|kpi)\b/i,
+  notification: /\b(notifikasi|pengingat|reminder|whatsapp|email|push notification|alert)\b/i,
+  offline_pwa: /\b(offline|pwa|mobile|android|ios|sinkronisasi)\b/i
+};
+
+export function detectCapabilities(text) {
+  const input = text || '';
+  const matched = [];
+  for (const [cap, regex] of Object.entries(CAPABILITY_PATTERNS)) {
+    if (regex.test(input)) {
+      matched.push(cap);
+    }
+  }
+  return matched;
+}
+
 export function classifyIntentML(text) {
   const tokens = tokenize(text, true);
+  const capabilities = detectCapabilities(text);
   if (tokens.length === 0) {
-    return { domain: 'general', confidence: 0, scores: {}, topKeywords: [] };
+    return { domain: 'general', secondaryDomain: null, confidence: 0, scores: {}, topKeywords: [], capabilities };
   }
 
   const inputVec = buildTfIdfVector(tokens);
   const scores = {};
-  let bestDomain = 'general';
-  let bestScore = 0;
+  const ranked = [];
 
   for (const dv of domainVectors) {
     const sim = cosineSimilarity(inputVec, dv);
     scores[dv.domain] = Number(sim.toFixed(4));
-    if (sim > bestScore) {
-      bestScore = sim;
-      bestDomain = dv.domain;
-    }
+    ranked.push({ domain: dv.domain, score: sim });
   }
 
-  // Require meaningful cosine similarity threshold; otherwise stay 'general'
-  if (bestScore < 0.045) {
-    bestDomain = 'general';
-  }
+  ranked.sort((a, b) => b.score - a.score);
+  const top = ranked[0] || { domain: 'general', score: 0 };
+  const second = ranked[1] || { domain: 'general', score: 0 };
+
+  let bestDomain = top.score >= 0.045 ? top.domain : 'general';
+  let secondaryDomain =
+    bestDomain !== 'general' &&
+    second.score >= 0.045 &&
+    second.score >= 0.45 * top.score
+      ? second.domain
+      : null;
 
   return {
     domain: bestDomain,
-    confidence: Number(bestScore.toFixed(4)),
+    secondaryDomain,
+    confidence: Number(top.score.toFixed(4)),
     scores,
-    topKeywords: extractTopKeywords(text, 6)
+    topKeywords: extractTopKeywords(text, 6),
+    capabilities
   };
 }
