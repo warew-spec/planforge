@@ -4,6 +4,7 @@
  */
 
 import { synthesizeContextualPRDAndTasks } from './synthesizer.js';
+import { evaluatePRDQuality } from './quality-scorer.js';
 
 const STORAGE_KEY = 'planforge_studio_v2';
 
@@ -485,6 +486,11 @@ async function callLiveAI(idea, answers = {}) {
       const data = await serverRes.json();
       if (data && data.success && data.prd && Array.isArray(data.tasks)) {
         data.tasks = data.tasks.map(normalizeTask);
+        proj.lastMeta = {
+          engine: data.engine || data.model || (data.synthesized ? 'ml-rag-architect' : 'cloud-ai'),
+          mlAnalysis: data.mlAnalysis || null,
+          analyzedLinks: data.analyzedLinks || []
+        };
         if (Array.isArray(data.analyzedLinks)) {
           const okLinks = data.analyzedLinks.filter(l => l.ok);
           if (okLinks.length > 0) {
@@ -1556,6 +1562,62 @@ function renderEditablePrdSection(domId, headingText, editKey, markdownText, isC
   `;
 }
 
+function renderPRDQualityHud(proj) {
+  const quality = evaluatePRDQuality(proj.prd || {}, proj.tasks || [], proj.ideaInput || proj.answers?.idea || proj.name || '');
+  const meta = proj.lastMeta || {};
+  const ml = meta.mlAnalysis || {};
+  const caps = Array.isArray(ml.capabilities) ? ml.capabilities : [];
+  const gradeClass = `grade-${quality.grade.toLowerCase()}`;
+  const upgradePrompt = quality.suggestions.join('; ');
+
+  return `
+    <div class="prd-quality-hud">
+      <div class="quality-hud-top">
+        <div class="quality-score-group">
+          <div class="quality-grade-badge ${gradeClass}">${quality.grade}</div>
+          <div>
+            <div class="quality-title-row">
+              <span class="quality-heading">Skor Kualitas Arsitektur PRD</span>
+              <span class="quality-numeric">${quality.overallScore}/100</span>
+            </div>
+            <div class="quality-meta-pills">
+              ${meta.engine ? `<span class="quality-pill engine">Engine: ${esc(meta.engine)}</span>` : ''}
+              ${ml.domain ? `<span class="quality-pill">Domain: ${esc(ml.domain)}</span>` : ''}
+              ${caps.slice(0, 3).map(c => `<span class="quality-pill cap">+${esc(c)}</span>`).join('')}
+            </div>
+          </div>
+        </div>
+        ${quality.suggestions.length > 0 ? `
+          <button
+            type="button"
+            class="btn-auto-upgrade"
+            onclick="window.__app.refinePrdWithAI('${esc(upgradePrompt)}')"
+            ${state.isRefining ? 'disabled' : ''}
+            title="Sempurnakan otomatis bagian yang masih kurang"
+          >
+            ⚡ Auto-Upgrade ke Skor S
+          </button>
+        ` : `
+          <span class="quality-s-badge">✓ Standar High-End Tercapai</span>
+        `}
+      </div>
+      <div class="quality-metrics-grid">
+        ${quality.metrics.map(m => `
+          <div class="quality-metric-item">
+            <div class="quality-metric-label">
+              <span>${esc(m.label)}</span>
+              <span>${m.score}/${m.max}</span>
+            </div>
+            <div class="quality-bar">
+              <div class="quality-bar-fill" style="width: ${Math.round((m.score / m.max) * 100)}%"></div>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
 function renderPRDTab(proj) {
   const norm = getNormalizedPRD(proj);
 
@@ -1647,6 +1709,7 @@ function renderPRDTab(proj) {
       <!-- 3. Reader Pane -->
       <main class="prd-reader-pane" id="prdReaderPane">
         <div class="prd-reader-inner">
+          ${renderPRDQualityHud(proj)}
           <div class="prd-ai-refine-bar">
             <div class="prd-refine-row">
               <input
@@ -3272,6 +3335,11 @@ window.__app = {
         if (data && data.success && data.prd) {
           proj.prd = data.prd;
           proj.prdOverrides = {};
+          proj.lastMeta = {
+            engine: data.refinedBy || proj.lastMeta?.engine || 'ai-refiner',
+            mlAnalysis: data.mlAnalysis || proj.lastMeta?.mlAnalysis || null,
+            analyzedLinks: data.analyzedLinks || proj.lastMeta?.analyzedLinks || []
+          };
           if (Array.isArray(data.tasks) && data.tasks.length > 0) {
             proj.tasks = data.tasks.map(normalizeTask);
           }

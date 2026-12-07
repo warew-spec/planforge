@@ -1,6 +1,7 @@
 // Domain-Aware Context Synthesizer for PlanForge Studio
 // Powered by TF-IDF + Cosine Similarity ML Semantic Engine
 import { classifyIntentML } from './ml-engine.js';
+import { retrieveDomainBlueprint } from './knowledge-base.js';
 
 export function detectDomain(text) {
   const ml = classifyIntentML(text);
@@ -30,6 +31,7 @@ export function synthesizeContextualPRDAndTasks(idea, answers = {}, linkSummarie
   const combinedInput = `${cleanIdea} ${cleanIdea} ${cleanIdea} ${answers.features || ''} ${linkTextForDetection}`;
   const mlResult = classifyIntentML(combinedInput);
   const domain = mlResult.domain !== 'general' ? mlResult.domain : detectDomain(combinedInput);
+  const blueprint = retrieveDomainBlueprint({ ...mlResult, domain });
   const tech = answers.tech || 'Next.js 14 (App Router), TypeScript, Tailwind CSS, Supabase / PostgreSQL';
 
   let config;
@@ -674,10 +676,10 @@ ${config.phases.flatMap(p => p.tasks.map(t => `• ${t.title}: ${t.desc}`)).join
 Non-fungsional:
 • Antarmuka responsif dan cepat diakses dari browser desktop maupun tablet.
 • Validasi data input dan konsistensi state akurat di setiap alur sistem.
-• Seluruh input pengguna disanitasi ketat dari potensi injeksi data.
+• Seluruh input pengguna disanitasi ketat dari potensi injeksi data (XSS/SQLi).
 • Seluruh data pengguna dan entitas sistem tersimpan aman dan terenkripsi.
-• Waktu respons aksi operasional utama di bawah 200 milidetik.
-• First Contentful Paint (FCP) di bawah 1.2 detik.
+• Waktu respons aksi operasional utama di bawah 200 milidetik (FCP < 1.2 detik).
+${blueprint.securityChecklist.map(s => `• ${s}`).join('\n')}
 
 Batasan:
 • Stack teknologi dikunci (${tech}) berbasis template starter modern.
@@ -705,17 +707,23 @@ Penanganan Kasus Ekstrem (Edge Cases & Recovery):
 • Tab Browser Tidak Sengaja Tertutup: Sesi aktif disimpan otomatis sehingga saat browser dibuka kembali, pekerjaan yang sedang berjalan dapat dilanjutkan.`,
 
     '5. Architecture':
-`Komponen Arsitektur:
+`Komponen & Pola Arsitektur:
 • Frontend: Antarmuka reaktif berbasis modul komponen dengan rendering optimal.
 • State Management: Single source of truth dengan sinkronisasi instan ke storage lokal.
 • Backend & Database: RESTful API terhubung ke database relasional (PostgreSQL / Supabase / SQLite).
+${blueprint.patterns.map(p => `• ${p}`).join('\n')}
 
 Spesifikasi Kontrak Endpoint RESTful API:
 ${config.apis}`,
 
     '6. Database Schema':
 `Berikut adalah skema relasi entitas basis data untuk mendukung arsitektur produk:
-${config.dataModel}`,
+${config.dataModel}
+
+Diagram ERD (Mermaid):
+\`\`\`mermaid
+${blueprint.mermaidErd}
+\`\`\``,
 
     '7. Tech Stack':
 `Rekomendasi Stack Arsitektur:

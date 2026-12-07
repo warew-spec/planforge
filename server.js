@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { synthesizeContextualPRDAndTasks } from './src/synthesizer.js';
 import { classifyIntentML } from './src/ml-engine.js';
+import { retrieveDomainBlueprint } from './src/knowledge-base.js';
+import { evaluatePRDQuality } from './src/quality-scorer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -355,10 +357,12 @@ async function callCloudAI(promptText, timeoutMs = 22000) {
 
   if (geminiKey) {
     const candidateModels = [
-      'gemini-flash-lite-latest',
       'gemini-2.5-flash',
+      'gemini-2.0-flash',
+      'gemini-flash-lite-latest',
       'gemini-pro-latest'
     ];
+    let lastError = '';
     for (const targetModel of candidateModels) {
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${geminiKey}`;
@@ -370,6 +374,7 @@ async function callCloudAI(promptText, timeoutMs = 22000) {
             contents: [{ parts: [{ text: promptText }] }],
             generationConfig: {
               temperature: 0.65,
+              maxOutputTokens: 8192,
               responseMimeType: 'application/json'
             }
           })
@@ -381,11 +386,16 @@ async function callCloudAI(promptText, timeoutMs = 22000) {
           if (parsed && parsed.prd && Array.isArray(parsed.tasks) && parsed.tasks.length > 0) {
             return { parsed, model: targetModel };
           }
+          lastError = `${targetModel}: invalid JSON output`;
+        } else {
+          lastError = `${targetModel}: HTTP ${aiRes.status}`;
         }
       } catch (e) {
+        lastError = `${targetModel}: ${e.message}`;
         console.warn(`Model ${targetModel} notice:`, e.message);
       }
     }
+    if (lastError) console.warn('Cloud Gemini fallback reason:', lastError);
   }
 
   if (groqKey) {
@@ -493,7 +503,9 @@ HASIL KLASIFIKASI SEMANTIK (ML TF-IDF + Cosine Similarity):
 - Domain Utama: ${mlAnalysis.domain} (confidence: ${mlAnalysis.confidence})
 - Domain Sekunder (Hybrid): ${mlAnalysis.secondaryDomain || 'tidak ada'}
 - Kapabilitas Lintas-Fitur Terdeteksi: ${(mlAnalysis.capabilities || []).join(', ') || 'standar'}
-- Kata Kunci Inti: ${mlAnalysis.topKeywords.join(', ') || '-'}${linkPromptSection}
+- Kata Kunci Inti: ${mlAnalysis.topKeywords.join(', ') || '-'}
+
+${retrieveDomainBlueprint(mlAnalysis).promptGuidance}${linkPromptSection}
 
 PANDUAN MUTLAK:
 1. SINKRONISASI KONTEKS & PENGUASAAN MATERI: Seluruh isi PRD dan Task List HARUS 100% menguasai domain "${mlAnalysis.domain}" dan konteks spesifik dari ide & link referensi. Contoh: jika domain "lms_education" (website pembelajaran), jabarkan silabus/kurikulum, modul video/artikel, latihan soal/kuis, rubrik evaluasi, pelacakan progres belajar, forum diskusi, dan sertifikat — JANGAN ada kata transaksi, rekapitulasi kas, atau checkout kecuali diminta eksplisit.
@@ -530,13 +542,16 @@ Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format sche
   ]
 }`;
 
-      const aiResult = await callCloudAI(`${systemRolePrompt}\n\n${prompt}`, 22000);
+      const aiResult = await callCloudAI(`${systemRolePrompt}\n\n${prompt}`, 24000);
       if (aiResult && aiResult.parsed) {
+        const qualityReport = evaluatePRDQuality(aiResult.parsed.prd, aiResult.parsed.tasks, idea || answers.idea || '');
         return sendJSON(res, 200, {
           success: true,
           prd: aiResult.parsed.prd,
           tasks: aiResult.parsed.tasks,
+          engine: aiResult.model,
           model: aiResult.model,
+          qualityReport,
           mlAnalysis,
           analyzedLinks: linkSummaries.map(l => ({ url: l.url, title: l.title || l.url, ok: l.ok, source: l.source || 'direct' }))
         });
@@ -544,11 +559,14 @@ Balas HANYA dalam format JSON murni tanpa markdown triple backticks. Format sche
 
       // If cloud AI fails or is unavailable, use our ML-powered domain synthesizer
       const synthesized = synthesizeContextualPRDAndTasks(idea, answers, linkSummaries);
+      const qualityReport = evaluatePRDQuality(synthesized.prd, synthesized.tasks, idea || answers.idea || '');
       return sendJSON(res, 200, {
         success: true,
         prd: synthesized.prd,
         tasks: synthesized.tasks,
         synthesized: true,
+        engine: 'ml-rag-architect',
+        qualityReport,
         mlAnalysis,
         analyzedLinks: linkSummaries.map(l => ({ url: l.url, title: l.title || l.url, ok: l.ok, source: l.source || 'direct' }))
       });
@@ -604,12 +622,14 @@ async function handleRefine(req, res) {
         completed: Boolean(t.completed)
       }));
 
+      const blueprint = retrieveDomainBlueprint(mlAnalysis);
       const refinePrompt = `Anda adalah Principal Product Architect & Domain Expert.
 Tugas Anda: SEMPURNAKAN dokumen PRD dan Task List yang sudah ada berdasarkan instruksi terbaru dari pengguna, sambil tetap mempertahankan struktur & konten bagus yang sudah ada.
 
 IDE PROYEK: ${idea || 'Aplikasi Web'}
 INSTRUKSI PENYEMPURNAAN PENGGUNA: "${instruction}"
-ANALISIS ML: Domain=${mlAnalysis.domain}, Secondary=${mlAnalysis.secondaryDomain || '-'}, Kapabilitas=${(mlAnalysis.capabilities || []).join(', ') || '-'}${linkPromptSection}
+ANALISIS ML: Domain=${mlAnalysis.domain}, Secondary=${mlAnalysis.secondaryDomain || '-'}, Kapabilitas=${(mlAnalysis.capabilities || []).join(', ') || '-'}
+${blueprint.promptGuidance}${linkPromptSection}
 
 PRD SAAT INI (JSON):
 ${JSON.stringify(compactPrd)}
@@ -618,17 +638,19 @@ TASKS SAAT INI (JSON):
 ${JSON.stringify(compactTasks)}
 
 ATURAN KETAT:
-1. Integrasikan instruksi pengguna secara mendalam ke bagian PRD yang relevan (1. Overview, 2. Requirements, 3. Core Features, 4. User Flow, 5. Architecture, 6. Database Schema, 7. Tech Stack) dan perbarui/tambahkan tasks baru bila diperlukan.
+1. Integrasikan instruksi pengguna secara mendalam ke bagian PRD yang relevan (1. Overview, 2. Requirements, 3. Core Features, 4. User Flow, 5. Architecture, 6. Database Schema dengan diagram Mermaid erDiagram, 7. Tech Stack) dan perbarui/tambahkan tasks baru bila diperlukan.
 2. Jangan menyalin mentah kalimat instruksi; jabarkan menjadi spesifikasi teknis, endpoint API, skema DB, dan task engineering yang konkret.
 3. Balas HANYA dalam format JSON murni: { "prd": { "1. Overview": ..., "2. Requirements": ..., "3. Core Features": ..., "4. User Flow": ..., "5. Architecture": ..., "6. Database Schema": ..., "7. Tech Stack": ... }, "tasks": [ ... ] }.`;
 
-      const aiResult = await callCloudAI(refinePrompt, 22000);
+      const aiResult = await callCloudAI(refinePrompt, 24000);
       if (aiResult && aiResult.parsed) {
+        const qualityReport = evaluatePRDQuality(aiResult.parsed.prd, aiResult.parsed.tasks, `${idea} ${instruction}`);
         return sendJSON(res, 200, {
           success: true,
           prd: aiResult.parsed.prd,
           tasks: aiResult.parsed.tasks,
           refinedBy: aiResult.model,
+          qualityReport,
           mlAnalysis,
           analyzedLinks: linkSummaries.map(l => ({ url: l.url, title: l.title || l.url, ok: l.ok }))
         });
